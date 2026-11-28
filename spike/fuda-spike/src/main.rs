@@ -1,5 +1,6 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+mod board_drag;
 mod fonts;
 
 use std::cell::RefCell;
@@ -12,8 +13,8 @@ mod ui {
     slint::include_modules!();
 }
 
-use slint::ComponentHandle;
-use ui::SpikeWindow;
+use slint::{ComponentHandle, ModelRc, VecModel};
+use ui::{SpikeBoardCard, SpikeWindow};
 
 const MAX_ADDED_CARDS: usize = 10;
 const MAX_EVENT_LOGS: usize = 12;
@@ -135,6 +136,93 @@ fn sync_ime_view(ui: &SpikeWindow, snapshot: &ImeViewSnapshot) {
     ui.set_event_log_text(snapshot.event_log_text.as_str().into());
 }
 
+/// モデル再構築後にフォーカスを復元する対象
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingFocus {
+    card_id: i32,
+    role: i32,
+}
+
+impl PendingFocus {
+    const fn none() -> Self {
+        Self {
+            card_id: -1,
+            role: 0,
+        }
+    }
+}
+
+/// 移動成否と要求されたフォーカス役割から再構築後のフォーカス復元先を決める
+fn resolve_pending_focus(moved: bool, card_id: i32, requested_role: i32) -> PendingFocus {
+    if !moved {
+        return PendingFocus::none();
+    }
+    let role = if (0..=3).contains(&requested_role) {
+        requested_role
+    } else {
+        0
+    };
+    PendingFocus { card_id, role }
+}
+
+/// ドロップ引数（列番号・挿入位置）を安全に検証して変換する
+fn parse_drop_args(col_idx: i32, insert_idx: i32) -> Option<(board_drag::BoardColumn, usize)> {
+    let target_col = board_drag::BoardColumn::from_index(col_idx)?;
+    let insert_at = usize::try_from(insert_idx).ok()?;
+    Some((target_col, insert_at))
+}
+
+/// モデル再構築ありのボード移動を実行し、成功時のみフォーカス復元先を設定して UI を同期する
+fn apply_board_move_with_focus(
+    board_state: &Rc<RefCell<board_drag::BoardDragSpikeState>>,
+    weak: &slint::Weak<SpikeWindow>,
+    card_id: i32,
+    focus_role: i32,
+    action: impl FnOnce(&mut board_drag::BoardDragSpikeState) -> bool,
+) {
+    let snapshot = {
+        let mut st = board_state.borrow_mut();
+        action(&mut st).then(|| st.snapshot())
+    };
+    if let (Some(snapshot), Some(window)) = (snapshot, weak.upgrade()) {
+        sync_board_view(
+            &window,
+            &snapshot,
+            resolve_pending_focus(true, card_id, focus_role),
+        );
+    }
+}
+
+/// Rust 側のボードカード配列を Slint 表示用モデルへ変換する
+fn to_ui_cards(cards: &[board_drag::BoardCard]) -> ModelRc<SpikeBoardCard> {
+    let len = cards.len();
+    let items: Vec<SpikeBoardCard> = cards
+        .iter()
+        .enumerate()
+        .map(|(idx, card)| SpikeBoardCard {
+            card_id: card.id,
+            title: card.title.as_str().into(),
+            meta: card.meta.as_str().into(),
+            can_move_up: idx > 0,
+            can_move_down: idx + 1 < len,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+/// `BoardViewSnapshot` の表示用モデルと操作ログをウィンドウへ反映する
+fn sync_board_view(
+    ui: &SpikeWindow,
+    snapshot: &board_drag::BoardViewSnapshot,
+    pending_focus: PendingFocus,
+) {
+    ui.set_pending_focus_card_id(pending_focus.card_id);
+    ui.set_pending_focus_role(pending_focus.role);
+    ui.set_board_todo_cards(to_ui_cards(&snapshot.todo_cards));
+    ui.set_board_doing_cards(to_ui_cards(&snapshot.doing_cards));
+    ui.set_board_log_text(snapshot.log_text.as_str().into());
+}
+
 fn main() -> anyhow::Result<()> {
     let version = sqlite_version()?;
     println!("SQLite version: {version}");
@@ -247,6 +335,112 @@ fn main() -> anyhow::Result<()> {
             println!("[clear] ログと一覧を初期化しました");
             if let Some(window) = weak.upgrade() {
                 sync_ime_view(&window, &snapshot);
+            }
+        });
+    }
+
+    // Phase 0-5: DragArea / DropArea と代替操作の配線
+    let board_state = Rc::new(RefCell::new(board_drag::BoardDragSpikeState::new()));
+    {
+        let snapshot = board_state.borrow().snapshot();
+        sync_board_view(&ui, &snapshot, PendingFocus::none());
+    }
+
+    ui.on_make_card_drag_data(board_drag::make_card_drag_data);
+
+    {
+        let board_state = Rc::clone(&board_state);
+        ui.on_can_drop_card(move |data, col_idx, insert_idx| {
+            let Some(card_id) = board_drag::extract_dragged_card_id(&data) else {
+                return false;
+            };
+            let Some((target_col, insert_at)) = parse_drop_args(col_idx, insert_idx) else {
+                return false;
+            };
+            board_state
+                .borrow()
+                .can_drop(card_id, target_col, insert_at)
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let board_state = Rc::clone(&board_state);
+        ui.on_drop_card(move |data, col_idx, insert_idx| {
+            let Some(card_id) = board_drag::extract_dragged_card_id(&data) else {
+                return false;
+            };
+            let Some((target_col, insert_at)) = parse_drop_args(col_idx, insert_idx) else {
+                return false;
+            };
+            let (moved, snapshot) = {
+                let mut st = board_state.borrow_mut();
+                let moved = st.move_card(card_id, target_col, insert_at, "ドラッグ");
+                let snapshot = moved.then(|| st.snapshot());
+                (moved, snapshot)
+            };
+            if let (Some(snapshot), Some(window)) = (snapshot, weak.upgrade()) {
+                sync_board_view(&window, &snapshot, PendingFocus::none());
+            }
+            moved
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let board_state = Rc::clone(&board_state);
+        ui.on_move_card_up(move |card_id, focus_role| {
+            apply_board_move_with_focus(&board_state, &weak, card_id, focus_role, |st| {
+                st.move_up(card_id, "キーボード/ボタン")
+            });
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let board_state = Rc::clone(&board_state);
+        ui.on_move_card_down(move |card_id, focus_role| {
+            apply_board_move_with_focus(&board_state, &weak, card_id, focus_role, |st| {
+                st.move_down(card_id, "キーボード/ボタン")
+            });
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let board_state = Rc::clone(&board_state);
+        ui.on_move_card_to_col(move |card_id, col_idx, focus_role| {
+            let Some(target_col) = board_drag::BoardColumn::from_index(col_idx) else {
+                return;
+            };
+            apply_board_move_with_focus(&board_state, &weak, card_id, focus_role, |st| {
+                st.move_to_column(card_id, target_col, "キーボード")
+            });
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let board_state = Rc::clone(&board_state);
+        ui.on_move_card_other_col(move |card_id, focus_role| {
+            apply_board_move_with_focus(&board_state, &weak, card_id, focus_role, |st| {
+                st.move_to_other_column(card_id, "ボタン")
+            });
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let board_state = Rc::clone(&board_state);
+        ui.on_reset_board(move || {
+            let (log, snapshot) = {
+                let mut st = board_state.borrow_mut();
+                let log = st.reset();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_board_view(&window, &snapshot, PendingFocus::none());
             }
         });
     }
@@ -429,5 +623,76 @@ mod tests {
                 "{font_file} の natural line height が 1.0em ではありません"
             );
         }
+    }
+
+    #[test]
+    fn pending_focus_tracks_only_when_move_succeeds() {
+        assert_eq!(
+            resolve_pending_focus(true, 2, 1),
+            PendingFocus {
+                card_id: 2,
+                role: 1
+            }
+        );
+        // 範囲外ロール番号はカード本体(0)へ丸める
+        assert_eq!(
+            resolve_pending_focus(true, 3, 99),
+            PendingFocus {
+                card_id: 3,
+                role: 0
+            }
+        );
+        // 無操作（moved = false）時は復元対象をクリアする
+        assert_eq!(resolve_pending_focus(false, 2, 1), PendingFocus::none());
+    }
+
+    #[test]
+    fn to_ui_cards_sets_move_buttons_and_parse_drop_args_guards_bounds() {
+        use slint::Model;
+
+        let single = to_ui_cards(&[board_drag::BoardCard {
+            id: 10,
+            title: "単体".to_string(),
+            meta: "メタ".to_string(),
+        }]);
+        let row = single.row_data(0).expect("1件目が取得できるはず");
+        assert!(!row.can_move_up);
+        assert!(!row.can_move_down);
+
+        let three = to_ui_cards(&[
+            board_drag::BoardCard {
+                id: 1,
+                title: "A".to_string(),
+                meta: "".to_string(),
+            },
+            board_drag::BoardCard {
+                id: 2,
+                title: "B".to_string(),
+                meta: "".to_string(),
+            },
+            board_drag::BoardCard {
+                id: 3,
+                title: "C".to_string(),
+                meta: "".to_string(),
+            },
+        ]);
+        assert!(!three.row_data(0).unwrap().can_move_up);
+        assert!(three.row_data(0).unwrap().can_move_down);
+        assert!(three.row_data(1).unwrap().can_move_up);
+        assert!(three.row_data(1).unwrap().can_move_down);
+        assert!(three.row_data(2).unwrap().can_move_up);
+        assert!(!three.row_data(2).unwrap().can_move_down);
+
+        assert_eq!(
+            parse_drop_args(0, 0),
+            Some((board_drag::BoardColumn::Todo, 0))
+        );
+        assert_eq!(
+            parse_drop_args(1, 3),
+            Some((board_drag::BoardColumn::Doing, 3))
+        );
+        assert_eq!(parse_drop_args(-1, 0), None);
+        assert_eq!(parse_drop_args(2, 0), None);
+        assert_eq!(parse_drop_args(0, -1), None);
     }
 }

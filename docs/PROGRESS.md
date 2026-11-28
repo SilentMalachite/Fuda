@@ -3,22 +3,25 @@
 > セッションの始めに、まずこのファイルを読む。作業の区切りごとに書き直す。
 > 途中で止まっても、次の人（次のセッションの AI も）がこのファイルだけで続きを始められるように書く。
 
-最終更新: 2026-11-20
+最終更新: 2026-11-28
 
 ## いまの状態（1行）
 
-Phase 0-4 完了・敵対的レビュー（C-1〜C-3 / H-1〜H-4 / M-1〜M-11）の仕様修正およびスパイク修正反映済み。次は Phase 0-5（`DragArea` / `DropArea` の確認）。
+Phase 0-5（`DragArea` / `DropArea` による 2 列間カード移動と挿入線表示）完了・macOS 実機確認済み。次は Phase 0-6（`DatePickerPopup` と `TimePickerPopup` の確認）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-5（`DragArea` / `DropArea` で 2 列間のカード移動と置く位置の線表示）を `spike/fuda-spike` に実装して確認する。
+ROADMAP Phase 0-6（`DatePickerPopup` と `TimePickerPopup` を日本語・24時間・月曜はじまりで使えるか確認）を `spike/fuda-spike` に実装して確認する。
 
 ## 最後にやったこと
 
-- 敵対的レビューの残り High（H-1〜H-4）および Medium（M-1〜M-11）を `docs/SPEC.md`・`docs/ROADMAP.md` に反映（`BSL-1.0`/`Unlicense` 許可リストと C-4 は引き続き要検討として残置）。
-- H-1 / H-4 に連動して `spike/fuda-spike/` を修正（`border-control` / `danger` / `on-danger` 追加、余白の固定論理 px 化、3px フォーカス枠と選択下線の重なり解消、`PlainTimeRow` の `wrap: word-wrap`、全 `Text` への `line-height-factor` 適用、`LineEdit`/`TextEdit` の `accessible-label` 追加、`RefCell::borrow_mut()` 解放後 UI 更新パターン化、`\r\n` 正規化＋テスト追加）。
+- Phase 0-5 向けに `spike/fuda-spike/src/board_drag.rs`（`BoardDragSpikeState`・`set_user_data` 専用 `DataTransfer` 変換・無操作境界判定・同一列インデックス補正・単体テスト）、`ui/phase05_drag_drop.slint`、`ui/theme.slint`、`ui/main.slint`、`src/main.rs` を実装。
+- 独立コードレビュー指摘の「キーボード／ボタン移動時のフォーカス喪失」に対し、`pending-focus-card-id` / `pending-focus-role` と `init =>` によるフォーカス復元対応および単体テストを追加。
+- macOS 実機でドラッグ＆ドロップ・挿入線・`⌘+↑↓←→`・ボタン操作・960×640・26px 表示・外部テキスト非受理を確認し、`docs/ROADMAP.md` を更新。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-28 Phase 0-5（`DragArea` / `DropArea`）: Slint 1.19.0 の `DragArea` は `DataTransfer::set_user_data` のみ設定すると `has_native_data()==false` となり、OS ネイティブドラッグを介さないインウィンドウ専用ドラッグ（外部テキスト等自動拒否）として動作する。各カード全体＋列末尾空き領域を `DropArea` として `event.position.y >= self.height / 2` で上下 3px 挿入線を切替（無操作境界は `DragAction.none`）、`DropArea`/`DragArea` 内の高さは `min-height`/`preferred-height` で明示伝播、モデル再構築時のキーボード／ボタン操作フォーカスは `pending-focus-card-id` / `pending-focus-role` と `init =>` で復元する方式を macOS 実機（960×640・26px 含む）で確認。
 
 - 2026-11-20 Medium（M-1〜M-11）仕様確定: 予定の同時刻順は `created_at ASC, id ASC`、やること並び替えは `place = 'tasks'` 全体の `position` 振り直し、繰り返し起点日の「この回から先をやめる」はゴミ箱へ移す（曜日最低 1 つ必須）、入力欄の Undo（300ms 自動保存と連動＋テキスト入力欄内 `Ctrl/⌘+Z` 優先）、SQLite `CHECK` に `date(col) IS col`・厳格 `weekdays`・`strftime` 採用、さがすは空白区切り AND 検索、0:00 日付またぎは状態バー案内、時刻入力の午前/午後・桁数・区切り境界確定、状態バーの閉じる表記は［閉じる］（行・列の「…」は `accessible-label` 必須の例外）、`focus.card_id` 自動解除の Undo 復元および予定画面でのチェック済み表示維持を確定。
 - 2026-11-20 H-4（スパイク品質・レイアウト修正）: `Theme` の余白は SPEC §7.1 どおり固定論理 px（`4/8/12/16/24/32`）とし、3px フォーカス枠の内側に選択下線を配置、コールバックでは `ImeViewSnapshot` を取り出して `RefCell` 借用解放後に Slint を更新、複数行文字数カウントは `\r\n` を `\n` に正規化する方式へ統一。

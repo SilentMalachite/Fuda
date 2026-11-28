@@ -1,0 +1,569 @@
+// Phase 0-5 確認ビュー: DragArea / DropArea による 2 列間カード移動と挿入線表示
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// Rust 側から渡すボードカードの表示用構造体
+export struct SpikeBoardCard {
+    card-id: int,
+    title: string,
+    meta: string,
+    can-move-up: bool,
+    can-move-down: bool,
+}
+
+// カード内および画面下部で使う文字付きアクションボタン（最小 44×44px・3px フォーカス枠）
+component CardActionButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+        background: (root.enabled && touch.pressed) ? Theme.select : Theme.surface;
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : Theme.border-control;
+
+        HorizontalLayout {
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+// ドラッグ＆ドロップ、キーボード移動、ボタン移動に対応したカード 1 枚
+component BoardCardItem inherits FocusScope {
+    in property <SpikeBoardCard> card;
+    in property <int> column-index;
+    in property <int> card-index;
+    in property <string> move-col-label;
+    in property <string> move-col-accessible-label;
+    in-out property <int> pending-focus-card-id: -1;
+    in-out property <int> pending-focus-role: 0;
+
+    pure callback make-card-drag-data(int) -> data-transfer;
+    callback can-drop-card(data-transfer, int, int) -> bool;
+    callback drop-card(data-transfer, int, int) -> bool;
+    callback move-card-up(int, int);
+    callback move-card-down(int, int);
+    callback move-card-to-col(int, int, int);
+    callback move-card-other-col(int, int);
+
+    private property <bool> drop-after: false;
+
+    // 移動に伴うモデル再構築後に、移動したカード（または操作中のボタン）へフォーカスを戻す
+    init => {
+        if (root.card.card-id == root.pending-focus-card-id) {
+            if (root.pending-focus-role == 1 && root.card.can-move-up) {
+                up_btn.focus();
+            } else if (root.pending-focus-role == 2 && root.card.can-move-down) {
+                down_btn.focus();
+            } else if (root.pending-focus-role == 3) {
+                other_btn.focus();
+            } else {
+                root.focus();
+            }
+            root.pending-focus-card-id = -1;
+            root.pending-focus-role = 0;
+        }
+    }
+
+    // DropArea / DragArea は固定の layout_info を持つため、内部レイアウトの preferred-height を明示的に伝播させる
+    min-height: card_layout.preferred-height;
+    preferred-height: card_layout.preferred-height;
+    accessible-role: list-item;
+    accessible-label: @tr("{}（{}）", root.card.title, root.card.meta);
+
+    key-pressed(event) => {
+        if (event.modifiers.control || event.modifiers.meta) {
+            if (event.text == Key.UpArrow) {
+                root.move-card-up(
+                    root.card.card-id,
+                    up_btn.has-focus ? 1 : (down_btn.has-focus ? 2 : (other_btn.has-focus ? 3 : 0)),
+                );
+                return EventResult.accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.move-card-down(
+                    root.card.card-id,
+                    up_btn.has-focus ? 1 : (down_btn.has-focus ? 2 : (other_btn.has-focus ? 3 : 0)),
+                );
+                return EventResult.accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                root.move-card-to-col(
+                    root.card.card-id,
+                    0,
+                    up_btn.has-focus ? 1 : (down_btn.has-focus ? 2 : (other_btn.has-focus ? 3 : 0)),
+                );
+                return EventResult.accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.move-card-to-col(
+                    root.card.card-id,
+                    1,
+                    up_btn.has-focus ? 1 : (down_btn.has-focus ? 2 : (other_btn.has-focus ? 3 : 0)),
+                );
+                return EventResult.accept;
+            }
+        }
+        return EventResult.reject;
+    }
+
+    drop_area := DropArea {
+        width: 100%;
+        height: 100%;
+
+        can-drop(event) => {
+            root.drop-after = event.position.y >= self.height / 2;
+            return root.can-drop-card(
+                event.data,
+                root.column-index,
+                root.drop-after ? root.card-index + 1 : root.card-index,
+            ) ? DragAction.move : DragAction.none;
+        }
+
+        dropped(event) => {
+            root.drop-after = event.position.y >= self.height / 2;
+            return root.drop-card(
+                event.data,
+                root.column-index,
+                root.drop-after ? root.card-index + 1 : root.card-index,
+            ) ? DragAction.move : DragAction.none;
+        }
+
+        drag_area := DragArea {
+            width: 100%;
+            height: 100%;
+            allow-move: true;
+            data: root.make-card-drag-data(root.card.card-id);
+
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: Theme.bg;
+                border-radius: Theme.radius;
+                border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+                border-color: root.has-focus ? Theme.focus : Theme.border;
+                opacity: drag_area.dragging ? Theme.drag-opacity : 1.0;
+
+                // カード余白クリックでカード自体へフォーカスを移す（ドラッグ閾値未満のクリック用）
+                TouchArea {
+                    clicked => {
+                        root.focus();
+                    }
+                }
+
+                card_layout := VerticalLayout {
+                    width: 100%;
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: root.card.title;
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.card.meta;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        up_btn := CardActionButton {
+                            label: @tr("上へ");
+                            accessible-name: @tr("「{}」を上へ", root.card.title);
+                            enabled: root.card.can-move-up;
+                            clicked => {
+                                root.move-card-up(root.card.card-id, 1);
+                            }
+                        }
+
+                        down_btn := CardActionButton {
+                            label: @tr("下へ");
+                            accessible-name: @tr("「{}」を下へ", root.card.title);
+                            enabled: root.card.can-move-down;
+                            clicked => {
+                                root.move-card-down(root.card.card-id, 2);
+                            }
+                        }
+
+                        other_btn := CardActionButton {
+                            label: root.move-col-label;
+                            accessible-name: root.move-col-accessible-label;
+                            clicked => {
+                                root.move-card-other-col(root.card.card-id, 3);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ホバー中の挿入線（動きなし・3px）
+        if drop_area.has-drag && !root.drop-after: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: Theme.drop-line-height;
+            background: Theme.accent;
+        }
+
+        if drop_area.has-drag && root.drop-after: Rectangle {
+            x: 0px;
+            y: parent.height - Theme.drop-line-height;
+            width: parent.width;
+            height: Theme.drop-line-height;
+            background: Theme.accent;
+        }
+    }
+}
+
+// ボードの 1 列（「まだ」または「やっている」）と末尾ドロップ領域
+component BoardColumnView inherits Rectangle {
+    in property <string> column-name;
+    in property <int> column-index;
+    in property <[SpikeBoardCard]> cards;
+    in property <string> move-col-label;
+    in property <string> move-col-accessible-prefix;
+    in-out property <int> pending-focus-card-id: -1;
+    in-out property <int> pending-focus-role: 0;
+
+    pure callback make-card-drag-data(int) -> data-transfer;
+    callback can-drop-card(data-transfer, int, int) -> bool;
+    callback drop-card(data-transfer, int, int) -> bool;
+    callback move-card-up(int, int);
+    callback move-card-down(int, int);
+    callback move-card-to-col(int, int, int);
+    callback move-card-other-col(int, int);
+
+    horizontal-stretch: 1;
+    min-height: Theme.board-col-min-height;
+    background: Theme.surface;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        // 列見出し
+        Text {
+            text: @tr("{}（{}枚）", root.column-name, root.cards.length);
+            font-size: Theme.font-base;
+            font-weight: 700;
+            color: Theme.accent;
+            wrap: word-wrap;
+            line-height-factor: Theme.line-height;
+        }
+
+        // 列内のカード一覧
+        for card[idx] in root.cards: BoardCardItem {
+            card: card;
+            column-index: root.column-index;
+            card-index: idx;
+            move-col-label: root.move-col-label;
+            move-col-accessible-label: @tr("「{}」を{}", card.title, root.move-col-accessible-prefix);
+            pending-focus-card-id <=> root.pending-focus-card-id;
+            pending-focus-role <=> root.pending-focus-role;
+            make-card-drag-data(id) => {
+                return root.make-card-drag-data(id);
+            }
+            can-drop-card(data, col, insert-idx) => {
+                return root.can-drop-card(data, col, insert-idx);
+            }
+            drop-card(data, col, insert-idx) => {
+                return root.drop-card(data, col, insert-idx);
+            }
+            move-card-up(id, role) => {
+                root.move-card-up(id, role);
+            }
+            move-card-down(id, role) => {
+                root.move-card-down(id, role);
+            }
+            move-card-to-col(id, target-col, role) => {
+                root.move-card-to-col(id, target-col, role);
+            }
+            move-card-other-col(id, role) => {
+                root.move-card-other-col(id, role);
+            }
+        }
+
+        // 列末尾・空列用のドロップ領域
+        Rectangle {
+            min-height: Theme.drop-tail-min-height;
+            vertical-stretch: 1;
+            border-radius: Theme.radius-md;
+            background: tail_drop.has-drag ? Theme.select : transparent;
+
+            tail_drop := DropArea {
+                width: 100%;
+                height: 100%;
+
+                can-drop(event) => {
+                    return root.can-drop-card(
+                        event.data,
+                        root.column-index,
+                        root.cards.length,
+                    ) ? DragAction.move : DragAction.none;
+                }
+
+                dropped(event) => {
+                    return root.drop-card(
+                        event.data,
+                        root.column-index,
+                        root.cards.length,
+                    ) ? DragAction.move : DragAction.none;
+                }
+
+                if tail_drop.has-drag: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: Theme.drop-line-height;
+                    background: Theme.accent;
+                }
+
+                if root.cards.length == 0: VerticalLayout {
+                    padding: Theme.space-3;
+                    alignment: center;
+
+                    Text {
+                        text: @tr("カードはありません（ここへドロップできます）");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Phase05DragDropView inherits Rectangle {
+    in property <[SpikeBoardCard]> todo-cards;
+    in property <[SpikeBoardCard]> doing-cards;
+    in property <string> log-text: "";
+    in-out property <int> pending-focus-card-id: -1;
+    in-out property <int> pending-focus-role: 0;
+
+    pure callback make-card-drag-data(int) -> data-transfer;
+    callback can-drop-card(data-transfer, int, int) -> bool;
+    callback drop-card(data-transfer, int, int) -> bool;
+    callback move-card-up(int, int);
+    callback move-card-down(int, int);
+    callback move-card-to-col(int, int, int);
+    callback move-card-other-col(int, int);
+    callback reset-board();
+
+    background: Theme.bg;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // ヘッダーと操作ガイド
+            VerticalLayout {
+                spacing: Theme.space-1;
+
+                Text {
+                    text: @tr("Phase 0-5: DragArea / DropArea による 2 列間カード移動");
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+
+                Text {
+                    text: @tr("カードをドラッグするか、カードを選んで Ctrl/⌘+↑↓←→ または各カードのボタンで動かします。");
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            // 2 列ボード本体
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                alignment: stretch;
+
+                BoardColumnView {
+                    column-name: @tr("まだ");
+                    column-index: 0;
+                    cards: root.todo-cards;
+                    move-col-label: @tr("やっているへ →");
+                    move-col-accessible-prefix: @tr("やっている列へ移動");
+                    pending-focus-card-id <=> root.pending-focus-card-id;
+                    pending-focus-role <=> root.pending-focus-role;
+                    make-card-drag-data(id) => {
+                        return root.make-card-drag-data(id);
+                    }
+                    can-drop-card(data, col, insert-idx) => {
+                        return root.can-drop-card(data, col, insert-idx);
+                    }
+                    drop-card(data, col, insert-idx) => {
+                        return root.drop-card(data, col, insert-idx);
+                    }
+                    move-card-up(id, role) => {
+                        root.move-card-up(id, role);
+                    }
+                    move-card-down(id, role) => {
+                        root.move-card-down(id, role);
+                    }
+                    move-card-to-col(id, target-col, role) => {
+                        root.move-card-to-col(id, target-col, role);
+                    }
+                    move-card-other-col(id, role) => {
+                        root.move-card-other-col(id, role);
+                    }
+                }
+
+                BoardColumnView {
+                    column-name: @tr("やっている");
+                    column-index: 1;
+                    cards: root.doing-cards;
+                    move-col-label: @tr("← まだへ");
+                    move-col-accessible-prefix: @tr("まだ列へ移動");
+                    pending-focus-card-id <=> root.pending-focus-card-id;
+                    pending-focus-role <=> root.pending-focus-role;
+                    make-card-drag-data(id) => {
+                        return root.make-card-drag-data(id);
+                    }
+                    can-drop-card(data, col, insert-idx) => {
+                        return root.can-drop-card(data, col, insert-idx);
+                    }
+                    drop-card(data, col, insert-idx) => {
+                        return root.drop-card(data, col, insert-idx);
+                    }
+                    move-card-up(id, role) => {
+                        root.move-card-up(id, role);
+                    }
+                    move-card-down(id, role) => {
+                        root.move-card-down(id, role);
+                    }
+                    move-card-to-col(id, target-col, role) => {
+                        root.move-card-to-col(id, target-col, role);
+                    }
+                    move-card-other-col(id, role) => {
+                        root.move-card-other-col(id, role);
+                    }
+                }
+            }
+
+            // 下部: 操作ログとリセットボタン
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: Theme.space-2;
+
+                        Text {
+                            text: @tr("操作ログ（最新が上・最大 12 件）");
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            line-height-factor: Theme.line-height;
+                        }
+
+                        CardActionButton {
+                            label: @tr("最初の状態に戻す");
+                            clicked => {
+                                root.reset-board();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg;
+                        border-width: Theme.border-width;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+                        min-height: Theme.log-box-min-height;
+
+                        VerticalLayout {
+                            padding: Theme.space-3;
+
+                            Text {
+                                text: root.log-text != "" ? root.log-text : @tr("（カードを動かすと、ここに移動の記録が出ます）");
+                                font-size: Theme.font-small;
+                                color: root.log-text != "" ? Theme.text : Theme.text-muted;
+                                wrap: word-wrap;
+                                line-height-factor: Theme.line-height;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -32,6 +32,7 @@ export global Theme {
     out property <length> radius-sm: 4px;
     out property <length> radius-md: 6px;
     out property <length> focus-width: 3px;
+    out property <length> border-width: 1px;
     out property <length> indicator-height: 3px;
     out property <length> touch-min: 44px;
     out property <length> tab-min-width: 120px;
@@ -41,4 +42,11 @@ export global Theme {
     out property <length> multi-input-min-height: 130px;
     out property <length> log-box-min-height: 96px;
     out property <length> time-range-width: root.font-base * 8.75;
+
+    // Phase 0-5 ドラッグ＆ドロップ確認用トークン
+    out property <float> drag-opacity: 0.4;
+    out property <float> disabled-opacity: 0.45;
+    out property <length> drop-line-height: 3px;
+    out property <length> drop-tail-min-height: 64px;
+    out property <length> board-col-min-height: 280px;
 }
