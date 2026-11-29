@@ -1,0 +1,459 @@
+// Phase 0-7 確認ビュー: 知らせの窓（always-on-top・フォーカス非奪取・隅配置・60%上限スクロール・上部欄同期）
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// 操作・選択用の文字付きボタン（最小 44×44px・3px フォーカス枠・選択／主ボタンの明示表示）
+component NoticeTestButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    in property <bool> selected: false;
+    in property <bool> primary: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+        background: root.primary ? Theme.accent : (root.selected ? Theme.select : ((root.enabled && touch.pressed) ? Theme.select : Theme.surface));
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        if root.selected && !root.primary: Rectangle {
+            x: Theme.space-2;
+            y: parent.height - Theme.focus-width - Theme.indicator-height - Theme.border-width;
+            width: parent.width - Theme.space-2 * 2;
+            height: Theme.indicator-height;
+            background: Theme.accent;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Phase07NoticeView inherits Rectangle {
+    in property <int> notice-corner: 0;
+    in property <int> active-notice-count: 0;
+    in property <string> pending-timer-message: "";
+    in property <string> last-opened-text: "";
+    in property <string> last-focus-check-text: "";
+    in property <string> display-info-text: "";
+    in property <string> geometry-info-text: "";
+    in property <string> log-text: "";
+    in-out property <string> test-typing-text: "";
+
+    callback set-notice-corner(int);
+    callback set-font-base(length);
+    callback trigger-single-notice();
+    callback trigger-delayed-notice(bool);
+    callback trigger-batch-six();
+    callback trigger-missed-notice();
+    callback focus-notice-window();
+    callback refresh-focus-info();
+    callback reset-notices();
+
+    background: Theme.bg;
+
+    main-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: main-scroll.visible-width;
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // 1. 見出し・確認目的
+            VerticalLayout {
+                spacing: Theme.space-1;
+
+                Text {
+                    text: @tr("Phase 0-7: 2つ目の「知らせの窓」技術確認");
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+
+                Text {
+                    text: @tr("always-on-top・フォーカス非奪取・作業領域隅配置・高さ上限60%スクロール・メイン窓上部欄同期を確かめます。");
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            // 2. 表示設定（隅と文字の大きさ）
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("1. 表示設定（変更すると表示中の知らせの窓にもすぐ反映）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("知らせの窓を出す場所（作業領域の内側 16px 余白）");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        NoticeTestButton {
+                            label: @tr("右上（既定）");
+                            selected: root.notice-corner == 0;
+                            clicked => {
+                                root.set-notice-corner(0);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("右下");
+                            selected: root.notice-corner == 1;
+                            clicked => {
+                                root.set-notice-corner(1);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("左上");
+                            selected: root.notice-corner == 2;
+                            clicked => {
+                                root.set-notice-corner(2);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("左下");
+                            selected: root.notice-corner == 3;
+                            clicked => {
+                                root.set-notice-corner(3);
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("文字の大きさ（両ウィンドウの Theme.font-base を同期）");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        NoticeTestButton {
+                            label: @tr("標準（16px）");
+                            selected: Theme.font-base == 16px;
+                            clicked => {
+                                root.set-font-base(16px);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("大（18px）");
+                            selected: Theme.font-base == 18px;
+                            clicked => {
+                                root.set-font-base(18px);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("特大（22px）");
+                            selected: Theme.font-base == 22px;
+                            clicked => {
+                                root.set-font-base(22px);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("最大（26px）");
+                            selected: Theme.font-base == 26px;
+                            clicked => {
+                                root.set-font-base(26px);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. テスト操作
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("2. テスト操作（いま表示中: {} 件）", root.active-notice-count);
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        NoticeTestButton {
+                            label: @tr("いま知らせを1件出す");
+                            primary: true;
+                            clicked => {
+                                root.trigger-single-notice();
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("5秒後に知らせを出す（他アプリ入力中テスト）");
+                            clicked => {
+                                root.trigger-delayed-notice(false);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("メイン窓を最小化して5秒後に出す");
+                            clicked => {
+                                root.trigger-delayed-notice(true);
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("複数件（6件）をまとめて出す");
+                            clicked => {
+                                root.trigger-batch-six();
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("閉じているあいだの知らせを出す");
+                            clicked => {
+                                root.trigger-missed-notice();
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("知らせの窓へフォーカスを移す");
+                            clicked => {
+                                root.focus-notice-window();
+                            }
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("リセット");
+                            clicked => {
+                                root.reset-notices();
+                            }
+                        }
+                    }
+
+                    if root.pending-timer-message != "": Text {
+                        text: root.pending-timer-message;
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 4. メイン窓内入力テスト欄
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("3. 入力中のフォーカス非奪取テスト欄（5秒後ボタンを押したあと、ここや別アプリで文字を打ち続けて確認）");
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    LineEdit {
+                        min-height: Theme.touch-min;
+                        font-size: Theme.font-base;
+                        text <=> root.test-typing-text;
+                        placeholder-text: @tr("ここに文字を打ち続けても、知らせの窓にフォーカスが移らないことを確かめます");
+                        accessible-label: @tr("入力中のフォーカス非奪取テスト欄");
+                    }
+                }
+            }
+
+            // 5. 観測情報（ディスプレイ・作業領域・配置・フォーカス）
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: space-between;
+
+                        Text {
+                            text: @tr("4. 配置とフォーカスの観測結果");
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        NoticeTestButton {
+                            label: @tr("現在のフォーカス状態を更新");
+                            clicked => {
+                                root.refresh-focus-info();
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("対象ディスプレイ: {}", root.display-info-text);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("計算座標・サイズ: {}", root.geometry-info-text);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("フォーカス観測: {}", root.last-focus-check-text);
+                        font-size: Theme.font-small;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.last-opened-text;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 6. 操作ログ
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+                min-height: Theme.log-box-min-height;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("操作・同期ログ（新しい順）");
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.text-muted;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.log-text != "" ? root.log-text : @tr("まだ操作ログはありません。");
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+        }
+    }
+}

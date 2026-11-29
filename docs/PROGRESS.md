@@ -7,18 +7,21 @@
 
 ## いまの状態（1行）
 
-Phase 0-6（`DatePickerPopup` と `TimePickerPopup` の確認）完了・macOS 実機確認済み。次は Phase 0-7（知らせの窓）。
+Phase 0-7a（2つ目の「知らせの窓」macOS 実機確認）完了。次は Phase 0-8（`SystemTrayIcon`）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-7（2つ目の窓を `always-on-top`・非アクティブ／フォーカス非奪取・作業領域隅配置・高さ上限 60% スクロール・メインウィンドウ上部欄同期等で確認）を `spike/` に実装して確認する。
+ROADMAP Phase 0-8（`SystemTrayIcon` をトレイに出しメニューを付け、メインのウィンドウを閉じてもイベントループと `slint::Timer` が動き続けるか）を `spike/` に実装して確認する。
 
 ## 最後にやったこと
 
-- `spike/fuda-spike/src/date_time_picker.rs`（`SimpleDate`・`SimpleTime`・`DateTimePickerSpikeState`・不変条件ガード・単体テスト 4 件）、`ui/phase06_date_time.slint`、`ui/theme.slint`、`ui/main.slint`、`src/main.rs` を実装し、`cargo fmt --all` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace`（全 21 件 PASS）を確認。
-- `i-slint-compiler-1.19.0` / `i-slint-core-1.19.0` の `DatePickerPopup` / `TimePickerPopup` 実装を調査し、macOS 実機で日本語・月曜はじまり・24時間表示・キーボード操作・`Theme`（26px・960×640）非追従の挙動を確認して `docs/ROADMAP.md` を更新。
+- `spike/fuda-spike` で Phase 0-7a（`always-on-top`・フォーカス非奪取・最小化中表示・`NSScreen::visibleFrame` 作業領域隅配置・26px×6件 60%上限スクロール＋［全部わかった］固定・メイン窓上部欄同期・`⌘+Shift+R`／明示フォーカス時キーボード操作）の macOS 実機動作を確認し、`docs/ROADMAP.md` を `0-7a`（完了）／`0-7b`（Windows 未確認）へ更新。
+- 起動順（`BackendSelector::select()` を `slint::fontique_012::shared_collection()` より先に実行）を修正し、`cargo fmt --all`・`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）・`cargo test --workspace`（全 27 件 PASS）・`cargo build --workspace` を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-29 Phase 0-7（`i-slint-backend-winit 1.19.0` / `winit 0.30.13` のフォーカス・配置設計）: Slint の `Window::show()` は内部で `winit_window.set_visible(true)`（macOS は無条件に `makeKeyAndOrderFront`、Windows は 2 回目以降 `SW_SHOW`）を呼ぶため、`with_active(false)` だけではフォーカス奪取を防げない。macOS では `WinitWindow` の `canBecomeKeyWindow`/`canBecomeMainWindow` を `show()` 実行中のみ一時抑止して `orderFrontRegardless()`＋`NSFloatingWindowLevel`＋`CanJoinAllSpaces | FullScreenAuxiliary` で前面表示し、Windows では `show()` 中のみ `WS_EX_NOACTIVATE` と `SetWindowPos(HWND_TOPMOST, ..., SWP_NOACTIVATE)` を使う方式をスパイク実装。また macOS の `set_outer_position` が現窓高さで Y 反転するため `set_size` を必ず先行させること、`global Theme` はトップレベル `Window` ごとに別インスタンスのため `SpikeWindow` と `NoticeWindow` 双方へ `font-base` を同期すること、および `slint::fontique_012::shared_collection()` がプラットフォームを暗黙初期化するため `BackendSelector::select()` はフォント登録より先に呼ぶ必要があることを確定。
+- 2026-11-29 依存追加（`spike/fuda-spike`）: `slint` に `unstable-winit-030`・`raw-window-handle-06` を有効化し、`raw-window-handle` 0.6.2（`MIT OR Apache-2.0 OR Zlib`）、`objc2` 0.6.5（`MIT`）、`objc2-app-kit` 0.3.2（`Zlib OR Apache-2.0 OR MIT`）、`objc2-foundation` 0.3.2（`MIT`）、`windows-sys` 0.61.2（`MIT OR Apache-2.0`）を直接依存に追加（いずれも既存 `Cargo.lock` 内の間接依存と同一で、作業領域取得・非アクティブ最前面表示制御に使用）。
 
 - 2026-11-29 Phase 0-6（`DatePickerPopup` / `TimePickerPopup` 調査）: Slint 1.19.0 標準の `DatePickerPopup` は `month_offset()` が日曜はじまり固定・英語固定・`mm/dd/yyyy` 入力固定・年リスト `2024..=2043` 固定で `Theme` 配色／26px 非追従、`TimePickerPopup` は 24時間表示（`use-24-hour-format: true`）は可能だが 2 重円アナログ時計盤がキーボード非対応・英語・`Theme` 非追従かつ入力モードに負数入力許可の制約がある。外部クレートは増やさず、本番（Phase 2〜3）では Slint の `PopupWindow`＋`Theme` による自作ピッカー部品へ差し替える回避策を 0-16 で確定する方針。
 
@@ -64,6 +67,7 @@ ROADMAP Phase 0-7（2つ目の窓を `always-on-top`・非アクティブ／フ�
 ## わかっている問題
 
 - エージェントのサンドボックス内で通常の `/Users/hiro/.cargo/bin/cargo` を実行すると、`~/.cargo/bin/rustup-init` の削除試行エラー（`Operation not permitted`）や、間接依存 `convert_case 0.10.0` に同梱された `rust-toolchain.toml`（`channel = "1.83.0"`）への `rustup` 同期エラーが発生する。回避策としてツールチェーン直下（`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`）を `PATH` の先頭に置いて実行している。
+- `0-7b`（Windows での知らせの窓のフォーカス非奪取・作業領域配置確認）は未確認。
 - `0-3b`（Windows 日本語入力確認）は未確認。
 - `0-1b`（Windows ビルド）は未確認。
 

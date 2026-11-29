@@ -1,11 +1,15 @@
-// Phase 0 確認用メインウィンドウ（タブ切替で Phase 0-2〜0-6 を切り替え）
+// Phase 0 確認用メインウィンドウ（タブ切替で Phase 0-2〜0-7 を切り替え）
 // フォントは GPLv3 と SIL OFL 1.1 の分離のため Rust 側で起動時に外部ファイルから読み込む
 import { Theme } from "theme.slint";
+import { MainNoticeBar, NoticeWindow, SpikeNoticeItem } from "notice.slint";
 import { Phase02FontView } from "phase02_font.slint";
 import { Phase03ImeView } from "phase03_ime.slint";
 import { Phase04ThemeView } from "phase04_theme.slint";
 import { Phase05DragDropView, SpikeBoardCard } from "phase05_drag_drop.slint";
 import { Phase06DateTimeView } from "phase06_date_time.slint";
+import { Phase07NoticeView } from "phase07_notice.slint";
+
+export { Theme, NoticeWindow, SpikeNoticeItem }
 
 // タブ切り替えボタン（最小高さ 44px、3px フォーカス枠、色だけに頼らない選択表示）
 component TabButton inherits FocusScope {
@@ -74,7 +78,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-6: DatePickerPopup と TimePickerPopup)");
+    title: @tr("fuda 技術確認 (Phase 0-7: 知らせの窓)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -83,8 +87,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: Phase 0-2 フォント、1: Phase 0-3 日本語入力、2: Phase 0-4 テーマ・行間、3: Phase 0-5 ドラッグ、4: Phase 0-6 日付・時刻（初期表示）
-    in-out property <int> active-tab: 4;
+    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ（初期表示）
+    in-out property <int> active-tab: 5;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -141,174 +145,290 @@ export component SpikeWindow inherits Window {
     callback time-canceled();
     callback reset-date-time();
 
-    VerticalLayout {
+    // Phase 0-7 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <[SpikeNoticeItem]> active-notices;
+    in property <bool> notice-has-missed: false;
+    in property <int> notice-corner: 0;
+    in property <string> notice-pending-timer-message: "";
+    in property <string> notice-last-opened-text: "";
+    in property <string> notice-last-focus-check-text: "";
+    in property <string> notice-display-info-text: "";
+    in property <string> notice-geometry-info-text: "";
+    in property <string> notice-log-text: "";
+    in-out property <string> notice-test-typing-text: "";
+
+    callback set-notice-corner(int);
+    callback set-font-base(length);
+    callback trigger-single-notice();
+    callback trigger-delayed-notice(bool);
+    callback trigger-batch-six();
+    callback trigger-missed-notice();
+    callback focus-notice-window();
+    callback refresh-focus-info();
+    callback reset-notices();
+    callback notice-acknowledge(int);
+    callback notice-remind-again(int);
+    callback notice-open-card(int);
+    callback notice-postpone-tomorrow(int);
+    callback notice-acknowledge-all();
+
+    FocusScope {
         width: 100%;
         height: 100%;
 
-        // 上部タブバー
-        Rectangle {
-            background: Theme.surface;
-            border-width: Theme.border-width;
-            border-color: Theme.border;
-
-            HorizontalLayout {
-                padding-left: Theme.space-3;
-                padding-right: Theme.space-3;
-                padding-top: Theme.space-2;
-                padding-bottom: Theme.space-2;
-                spacing: Theme.space-2;
-                alignment: start;
-
-                TabButton {
-                    label: @tr("0-2 フォント");
-                    selected: root.active-tab == 0;
-                    clicked => {
-                        root.active-tab = 0;
-                    }
-                }
-
-                TabButton {
-                    label: @tr("0-3 入力");
-                    selected: root.active-tab == 1;
-                    clicked => {
-                        root.active-tab = 1;
-                    }
-                }
-
-                TabButton {
-                    label: @tr("0-4 テーマ");
-                    selected: root.active-tab == 2;
-                    clicked => {
-                        root.active-tab = 2;
-                    }
-                }
-
-                TabButton {
-                    label: @tr("0-5 ドラッグ");
-                    selected: root.active-tab == 3;
-                    clicked => {
-                        root.active-tab = 3;
-                    }
-                }
-
-                TabButton {
-                    label: @tr("0-6 日付・時刻");
-                    selected: root.active-tab == 4;
-                    clicked => {
-                        root.active-tab = 4;
-                    }
+        // Ctrl/⌘+Shift+R で「いま出ている知らせ」欄の先頭操作要素へ即座にフォーカスを移す（SPEC §6.1）
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && event.modifiers.shift && (event.text == "r" || event.text == "R")) {
+                if (root.active-notices.length > 0) {
+                    notice_bar.focus-first-action();
+                    return EventResult.accept;
                 }
             }
+            return EventResult.reject;
         }
 
-        // タブに応じた確認ビュー
-        if root.active-tab == 0: Phase02FontView {
-            vertical-stretch: 1;
-        }
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
 
-        if root.active-tab == 1: Phase03ImeView {
-            vertical-stretch: 1;
-            line-text <=> root.line-text;
-            multi-text <=> root.multi-text;
-            accepted-count: root.accepted-count;
-            line-edited-count: root.line-edited-count;
-            multi-line-count: root.multi-line-count;
-            multi-char-count: root.multi-char-count;
-            added-cards-text: root.added-cards-text;
-            event-log-text: root.event-log-text;
-            line-accepted(text) => {
-                root.line-accepted(text);
+            // メインウィンドウ最上部「いま出ている知らせ」欄（Tab 順先頭・サイドバー／タブバーより前）
+            notice_bar := MainNoticeBar {
+                items: root.active-notices;
+                has-missed: root.notice-has-missed;
+                acknowledge(id) => {
+                    root.notice-acknowledge(id);
+                }
+                remind-again(id) => {
+                    root.notice-remind-again(id);
+                }
+                open-card(id) => {
+                    root.notice-open-card(id);
+                }
+                postpone-tomorrow(id) => {
+                    root.notice-postpone-tomorrow(id);
+                }
+                acknowledge-all => {
+                    root.notice-acknowledge-all();
+                }
             }
-            line-edited(text) => {
-                root.line-edited(text);
-            }
-            line-key-pressed(key, has-mod) => {
-                root.line-key-pressed(key, has-mod);
-            }
-            multi-edited(text) => {
-                root.multi-edited(text);
-            }
-            multi-key-pressed(key, has-mod) => {
-                root.multi-key-pressed(key, has-mod);
-            }
-            clear-all => {
-                root.clear-all();
-            }
-        }
 
-        if root.active-tab == 2: Phase04ThemeView {
-            vertical-stretch: 1;
-        }
+            // 上部タブバー（最大文字 26px・960px 幅でも溢れないよう折り返し対応）
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
 
-        if root.active-tab == 3: Phase05DragDropView {
-            vertical-stretch: 1;
-            todo-cards: root.board-todo-cards;
-            doing-cards: root.board-doing-cards;
-            log-text: root.board-log-text;
-            pending-focus-card-id <=> root.pending-focus-card-id;
-            pending-focus-role <=> root.pending-focus-role;
-            make-card-drag-data(id) => {
-                return root.make-card-drag-data(id);
-            }
-            can-drop-card(data, col, insert-idx) => {
-                return root.can-drop-card(data, col, insert-idx);
-            }
-            drop-card(data, col, insert-idx) => {
-                return root.drop-card(data, col, insert-idx);
-            }
-            move-card-up(id, role) => {
-                root.move-card-up(id, role);
-            }
-            move-card-down(id, role) => {
-                root.move-card-down(id, role);
-            }
-            move-card-to-col(id, target-col, role) => {
-                root.move-card-to-col(id, target-col, role);
-            }
-            move-card-other-col(id, role) => {
-                root.move-card-other-col(id, role);
-            }
-            reset-board => {
-                root.reset-board();
-            }
-        }
+                FlexboxLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-3;
+                    padding-top: Theme.space-2;
+                    padding-bottom: Theme.space-2;
+                    spacing: Theme.space-2;
+                    flex-wrap: wrap;
+                    alignment: start;
 
-        if root.active-tab == 4: Phase06DateTimeView {
-            vertical-stretch: 1;
-            selected-date-label: root.picker-selected-date-label;
-            picker-year: root.picker-year;
-            picker-month: root.picker-month;
-            picker-day: root.picker-day;
-            has-date: root.picker-has-date;
-            selected-time-label: root.picker-selected-time-label;
-            picker-hour: root.picker-hour;
-            picker-minute: root.picker-minute;
-            has-time: root.picker-has-time;
-            use-24-hour-format: root.picker-use-24-hour-format;
-            log-text: root.picker-log-text;
-            select-date-preset(idx) => {
-                root.select-date-preset(idx);
+                    TabButton {
+                        label: @tr("0-2 フォント");
+                        selected: root.active-tab == 0;
+                        clicked => {
+                            root.active-tab = 0;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-3 入力");
+                        selected: root.active-tab == 1;
+                        clicked => {
+                            root.active-tab = 1;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-4 テーマ");
+                        selected: root.active-tab == 2;
+                        clicked => {
+                            root.active-tab = 2;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-5 ドラッグ");
+                        selected: root.active-tab == 3;
+                        clicked => {
+                            root.active-tab = 3;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-6 日付・時刻");
+                        selected: root.active-tab == 4;
+                        clicked => {
+                            root.active-tab = 4;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-7 知らせ");
+                        selected: root.active-tab == 5;
+                        clicked => {
+                            root.active-tab = 5;
+                        }
+                    }
+                }
             }
-            date-accepted(y, m, d) => {
-                root.date-accepted(y, m, d);
+
+            // タブに応じた確認ビュー
+            if root.active-tab == 0: Phase02FontView {
+                vertical-stretch: 1;
             }
-            date-canceled => {
-                root.date-canceled();
+
+            if root.active-tab == 1: Phase03ImeView {
+                vertical-stretch: 1;
+                line-text <=> root.line-text;
+                multi-text <=> root.multi-text;
+                accepted-count: root.accepted-count;
+                line-edited-count: root.line-edited-count;
+                multi-line-count: root.multi-line-count;
+                multi-char-count: root.multi-char-count;
+                added-cards-text: root.added-cards-text;
+                event-log-text: root.event-log-text;
+                line-accepted(text) => {
+                    root.line-accepted(text);
+                }
+                line-edited(text) => {
+                    root.line-edited(text);
+                }
+                line-key-pressed(key, has-mod) => {
+                    root.line-key-pressed(key, has-mod);
+                }
+                multi-edited(text) => {
+                    root.multi-edited(text);
+                }
+                multi-key-pressed(key, has-mod) => {
+                    root.multi-key-pressed(key, has-mod);
+                }
+                clear-all => {
+                    root.clear-all();
+                }
             }
-            set-use-24-hour-format(use24) => {
-                root.set-use-24-hour-format(use24);
+
+            if root.active-tab == 2: Phase04ThemeView {
+                vertical-stretch: 1;
+                font-base-selected(px) => {
+                    root.set-font-base(px);
+                }
             }
-            select-time-preset(idx) => {
-                root.select-time-preset(idx);
+
+            if root.active-tab == 3: Phase05DragDropView {
+                vertical-stretch: 1;
+                todo-cards: root.board-todo-cards;
+                doing-cards: root.board-doing-cards;
+                log-text: root.board-log-text;
+                pending-focus-card-id <=> root.pending-focus-card-id;
+                pending-focus-role <=> root.pending-focus-role;
+                make-card-drag-data(id) => {
+                    return root.make-card-drag-data(id);
+                }
+                can-drop-card(data, col, insert-idx) => {
+                    return root.can-drop-card(data, col, insert-idx);
+                }
+                drop-card(data, col, insert-idx) => {
+                    return root.drop-card(data, col, insert-idx);
+                }
+                move-card-up(id, role) => {
+                    root.move-card-up(id, role);
+                }
+                move-card-down(id, role) => {
+                    root.move-card-down(id, role);
+                }
+                move-card-to-col(id, target-col, role) => {
+                    root.move-card-to-col(id, target-col, role);
+                }
+                move-card-other-col(id, role) => {
+                    root.move-card-other-col(id, role);
+                }
+                reset-board => {
+                    root.reset-board();
+                }
             }
-            time-accepted(h, m, s) => {
-                root.time-accepted(h, m, s);
+
+            if root.active-tab == 4: Phase06DateTimeView {
+                vertical-stretch: 1;
+                selected-date-label: root.picker-selected-date-label;
+                picker-year: root.picker-year;
+                picker-month: root.picker-month;
+                picker-day: root.picker-day;
+                has-date: root.picker-has-date;
+                selected-time-label: root.picker-selected-time-label;
+                picker-hour: root.picker-hour;
+                picker-minute: root.picker-minute;
+                has-time: root.picker-has-time;
+                use-24-hour-format: root.picker-use-24-hour-format;
+                log-text: root.picker-log-text;
+                select-date-preset(idx) => {
+                    root.select-date-preset(idx);
+                }
+                date-accepted(y, m, d) => {
+                    root.date-accepted(y, m, d);
+                }
+                date-canceled => {
+                    root.date-canceled();
+                }
+                set-use-24-hour-format(use24) => {
+                    root.set-use-24-hour-format(use24);
+                }
+                select-time-preset(idx) => {
+                    root.select-time-preset(idx);
+                }
+                time-accepted(h, m, s) => {
+                    root.time-accepted(h, m, s);
+                }
+                time-canceled => {
+                    root.time-canceled();
+                }
+                reset-date-time => {
+                    root.reset-date-time();
+                }
             }
-            time-canceled => {
-                root.time-canceled();
-            }
-            reset-date-time => {
-                root.reset-date-time();
+
+            if root.active-tab == 5: Phase07NoticeView {
+                vertical-stretch: 1;
+                notice-corner: root.notice-corner;
+                active-notice-count: root.active-notices.length;
+                pending-timer-message: root.notice-pending-timer-message;
+                last-opened-text: root.notice-last-opened-text;
+                last-focus-check-text: root.notice-last-focus-check-text;
+                display-info-text: root.notice-display-info-text;
+                geometry-info-text: root.notice-geometry-info-text;
+                log-text: root.notice-log-text;
+                test-typing-text <=> root.notice-test-typing-text;
+                set-notice-corner(idx) => {
+                    root.set-notice-corner(idx);
+                }
+                set-font-base(px) => {
+                    root.set-font-base(px);
+                }
+                trigger-single-notice => {
+                    root.trigger-single-notice();
+                }
+                trigger-delayed-notice(minimize-main) => {
+                    root.trigger-delayed-notice(minimize-main);
+                }
+                trigger-batch-six => {
+                    root.trigger-batch-six();
+                }
+                trigger-missed-notice => {
+                    root.trigger-missed-notice();
+                }
+                focus-notice-window => {
+                    root.focus-notice-window();
+                }
+                refresh-focus-info => {
+                    root.refresh-focus-info();
+                }
+                reset-notices => {
+                    root.reset-notices();
+                }
             }
         }
     }

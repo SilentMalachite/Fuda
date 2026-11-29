@@ -3,10 +3,13 @@
 mod board_drag;
 mod date_time_picker;
 mod fonts;
+mod notice;
+mod notice_platform;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Duration;
 
 // Slint が生成するモジュールコード内部では .unwrap() が使われるため生成領域のみ許可する
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -15,7 +18,7 @@ mod ui {
 }
 
 use slint::{ComponentHandle, ModelRc, VecModel};
-use ui::{SpikeBoardCard, SpikeWindow};
+use ui::{NoticeWindow, SpikeBoardCard, SpikeNoticeItem, SpikeWindow, Theme};
 
 const MAX_ADDED_CARDS: usize = 10;
 const MAX_EVENT_LOGS: usize = 12;
@@ -239,9 +242,242 @@ fn sync_date_time_view(ui: &SpikeWindow, snapshot: &date_time_picker::DateTimePi
     ui.set_picker_log_text(snapshot.log_text.as_str().into());
 }
 
+/// Rust 側の知らせ配列を Slint 表示用モデルへ変換する
+fn to_ui_notices(items: &[notice::NoticeItem]) -> ModelRc<SpikeNoticeItem> {
+    let converted: Vec<SpikeNoticeItem> = items
+        .iter()
+        .map(|item| SpikeNoticeItem {
+            id: item.id,
+            header_text: item.header_text.as_str().into(),
+            title: item.title.as_str().into(),
+            detail_text: item.detail_text.as_str().into(),
+            is_task: item.is_task,
+            is_missed: item.is_missed,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(converted))
+}
+
+/// `NoticeViewSnapshot` の診断表示・ログをメインウィンドウへ反映する
+fn sync_notice_diagnostics_to_main(ui: &SpikeWindow, snapshot: &notice::NoticeViewSnapshot) {
+    ui.set_notice_corner(snapshot.corner.to_index());
+    ui.set_notice_pending_timer_message(snapshot.pending_timer_message.as_str().into());
+    ui.set_notice_last_opened_text(snapshot.last_opened_text.as_str().into());
+    ui.set_notice_last_focus_check_text(snapshot.last_focus_check_text.as_str().into());
+    ui.set_notice_display_info_text(snapshot.display_info_text.as_str().into());
+    ui.set_notice_geometry_info_text(snapshot.geometry_info_text.as_str().into());
+    ui.set_notice_log_text(snapshot.log_text.as_str().into());
+}
+
+/// メインウィンドウ上部「いま出ている知らせ」欄と 2 つ目の「知らせの窓」を完全同期させる
+fn sync_notice_all(
+    main_ui: &SpikeWindow,
+    notice_ui: &NoticeWindow,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    let snapshot = notice_state.borrow().snapshot();
+
+    main_ui.global::<Theme>().set_font_base(snapshot.font_base);
+    notice_ui
+        .global::<Theme>()
+        .set_font_base(snapshot.font_base);
+
+    let main_model = to_ui_notices(&snapshot.items);
+    let notice_model = to_ui_notices(&snapshot.items);
+    main_ui.set_active_notices(main_model);
+    main_ui.set_notice_has_missed(snapshot.has_missed);
+    notice_ui.set_items(notice_model);
+    notice_ui.set_has_missed(snapshot.has_missed);
+
+    if snapshot.items.is_empty() {
+        let _ = notice_ui.hide();
+        sync_notice_diagnostics_to_main(main_ui, &snapshot);
+        return;
+    }
+
+    let work_area = notice_platform::resolve_target_work_area(main_ui.window(), notice_ui.window());
+    let initial_geom = notice::compute_notice_geometry(
+        &work_area,
+        snapshot.corner,
+        snapshot.font_base,
+        snapshot.items.len(),
+        snapshot.has_missed,
+        None,
+    );
+
+    // まず確定した横幅を Slint 窓へ与えて折り返し後の実測コンテンツ高さを取得する
+    notice_ui.window().set_size(slint::LogicalSize::new(
+        initial_geom.width,
+        initial_geom.max_height,
+    ));
+
+    let header_h = notice_ui.get_header_preferred_height();
+    let list_h = notice_ui.get_list_preferred_height();
+    let footer_h = notice_ui.get_footer_preferred_height();
+    // 外枠 border(3px*2) + VerticalLayout padding(12px*2) = 30px と見出し・フッター間隔
+    let extra_chrome = 30.0
+        + if snapshot.has_missed { 8.0 } else { 0.0 }
+        + if snapshot.items.len() >= 2 { 8.0 } else { 0.0 };
+    let measured_total = (header_h + list_h + footer_h + extra_chrome).max(1.0);
+
+    let geom = notice::compute_notice_geometry(
+        &work_area,
+        snapshot.corner,
+        snapshot.font_base,
+        snapshot.items.len(),
+        snapshot.has_missed,
+        Some(measured_total),
+    );
+
+    let focus_report = if !notice_ui.window().is_visible() {
+        match notice_platform::show_notice_without_activating(notice_ui.window(), &geom) {
+            Ok(report) => Some(report),
+            Err(err) => Some(format!("知らせの窓の表示に失敗しました: {err}")),
+        }
+    } else {
+        notice_platform::reposition_visible_notice(notice_ui.window(), &geom);
+        None
+    };
+
+    let updated_snapshot = {
+        let mut st = notice_state.borrow_mut();
+        st.record_placement(&work_area, &geom, focus_report.as_deref());
+        st.snapshot()
+    };
+    sync_notice_diagnostics_to_main(main_ui, &updated_snapshot);
+}
+
+/// 知らせの「わかった」処理を実行して両ウィンドウを同期する
+fn handle_notice_acknowledge(
+    id: i32,
+    source: &str,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    let log = notice_state.borrow_mut().acknowledge(id, source);
+    if let Some(line) = log {
+        println!("{line}");
+    }
+    if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+        sync_notice_all(&main_ui, &notice_ui, notice_state);
+    }
+}
+
+/// 知らせの「10分後にもう一度」（デモ用 5 秒後再表示）処理を実行する
+fn handle_notice_remind_again(
+    id: i32,
+    source: &str,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+    rescheduled_timers: &Rc<RefCell<Vec<slint::Timer>>>,
+) {
+    let result = notice_state.borrow_mut().remind_again(id, source);
+    let Some((item, log)) = result else {
+        return;
+    };
+    println!("{log}");
+
+    {
+        let mut st = notice_state.borrow_mut();
+        st.set_pending_timer_message(format!(
+            "「{}」を「10分後にもう一度」にしました（確認用に 5 秒後に再表示します）。",
+            item.title
+        ));
+    }
+    if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+        sync_notice_all(&main_ui, &notice_ui, notice_state);
+    }
+
+    let timer = slint::Timer::default();
+    let main_weak_t = main_weak.clone();
+    let notice_weak_t = notice_weak.clone();
+    let notice_state_t = Rc::clone(notice_state);
+    let item_for_timer = RefCell::new(Some(item));
+    timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_secs(5),
+        move || {
+            let Some(item) = item_for_timer.borrow_mut().take() else {
+                return;
+            };
+            let log = {
+                let mut st = notice_state_t.borrow_mut();
+                st.set_pending_timer_message("");
+                st.re_show_reminded_item(item)
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) =
+                (main_weak_t.upgrade(), notice_weak_t.upgrade())
+            {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state_t);
+            }
+        },
+    );
+    rescheduled_timers.borrow_mut().push(timer);
+}
+
+/// 知らせの「開く」処理を実行し、メインウィンドウを前面に出して両ウィンドウを同期する
+fn handle_notice_open_card(
+    id: i32,
+    source: &str,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    let result = notice_state.borrow_mut().open_card(id, source);
+    let Some((_title, log)) = result else {
+        return;
+    };
+    println!("{log}");
+    if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+        if let Err(err) = notice_platform::bring_main_window_to_front(main_ui.window()) {
+            eprintln!("警告: メインウィンドウの前面表示に失敗しました: {err}");
+        }
+        sync_notice_all(&main_ui, &notice_ui, notice_state);
+    }
+}
+
+/// やることカードの「あとで（明日）」処理を実行して両ウィンドウを同期する
+fn handle_notice_postpone_tomorrow(
+    id: i32,
+    source: &str,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    let log = notice_state.borrow_mut().postpone_tomorrow(id, source);
+    if let Some(line) = log {
+        println!("{line}");
+    }
+    if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+        sync_notice_all(&main_ui, &notice_ui, notice_state);
+    }
+}
+
+/// 知らせの「全部わかった」処理を実行して両ウィンドウを同期する
+fn handle_notice_acknowledge_all(
+    source: &str,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    let log = notice_state.borrow_mut().acknowledge_all(source);
+    if let Some(line) = log {
+        println!("{line}");
+    }
+    if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+        sync_notice_all(&main_ui, &notice_ui, notice_state);
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let version = sqlite_version()?;
     println!("SQLite version: {version}");
+
+    // `shared_collection()` が暗黙に既定プラットフォームを初期化するため、先に winit バックエンドを選択する
+    notice_platform::configure_winit_backend()?;
 
     match fonts::register_bundled_fonts() {
         Ok(dir) => println!("Bundled fonts loaded from: {}", dir.display()),
@@ -251,6 +487,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let ui = SpikeWindow::new()?;
+    let notice_ui = notice_platform::with_notice_window_creation(NoticeWindow::new)?;
     let state = Rc::new(RefCell::new(ImeSpikeState::default()));
 
     {
@@ -604,6 +841,318 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
+    // Phase 0-7: 2つ目の「知らせの窓」とメインウィンドウ上部欄同期の配線
+    let notice_state = Rc::new(RefCell::new(notice::NoticeSpikeState::new()));
+    let delayed_notice_timer: Rc<RefCell<Option<slint::Timer>>> = Rc::new(RefCell::new(None));
+    let rescheduled_timers: Rc<RefCell<Vec<slint::Timer>>> = Rc::new(RefCell::new(Vec::new()));
+
+    {
+        let snapshot = notice_state.borrow().snapshot();
+        sync_notice_diagnostics_to_main(&ui, &snapshot);
+    }
+
+    {
+        let notice_weak = notice_ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(notice_window) = notice_weak.upgrade() {
+                let _ = notice_window.hide();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_set_notice_corner(move |idx| {
+            let Some(corner) = notice::NoticeCorner::from_index(idx) else {
+                return;
+            };
+            let log = notice_state.borrow_mut().set_corner(corner);
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_set_font_base(move |px| {
+            let log = notice_state.borrow_mut().set_font_base(px);
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_trigger_single_notice(move || {
+            let (_item, log) = notice_state.borrow_mut().push_single_event();
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let delayed_notice_timer = Rc::clone(&delayed_notice_timer);
+        ui.on_trigger_delayed_notice(move |minimize_main| {
+            let msg = if minimize_main {
+                "メインウィンドウを最小化しました。5秒後に知らせの窓を出します（他アプリへ切り替えても前面に出ます）。"
+            } else {
+                "5秒後に知らせの窓を出します。いまのうちに別のアプリや下の入力欄で文字を打ち続けてください。"
+            };
+            let log = {
+                let mut st = notice_state.borrow_mut();
+                st.set_pending_timer_message(msg);
+                st.record_event_log(msg)
+            };
+            println!("{log}");
+
+            if let Some(main_ui) = main_weak.upgrade() {
+                let snapshot = notice_state.borrow().snapshot();
+                sync_notice_diagnostics_to_main(&main_ui, &snapshot);
+                if minimize_main {
+                    let _ = notice_platform::minimize_main_window(main_ui.window());
+                }
+            }
+
+            let timer = slint::Timer::default();
+            let main_weak_t = main_weak.clone();
+            let notice_weak_t = notice_weak.clone();
+            let notice_state_t = Rc::clone(&notice_state);
+            timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_secs(5),
+                move || {
+                    let log = {
+                        let mut st = notice_state_t.borrow_mut();
+                        st.set_pending_timer_message("");
+                        let (_item, log) = st.push_single_event();
+                        log
+                    };
+                    println!("{log}");
+                    if let (Some(main_ui), Some(notice_ui)) =
+                        (main_weak_t.upgrade(), notice_weak_t.upgrade())
+                    {
+                        sync_notice_all(&main_ui, &notice_ui, &notice_state_t);
+                    }
+                },
+            );
+            *delayed_notice_timer.borrow_mut() = Some(timer);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_trigger_batch_six(move || {
+            let log = notice_state.borrow_mut().push_batch_six();
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_trigger_missed_notice(move || {
+            let (_item, log) = notice_state.borrow_mut().push_missed_notice();
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_focus_notice_window(move || {
+            let Some(notice_ui) = notice_weak.upgrade() else {
+                return;
+            };
+            let report = notice_platform::focus_notice_window_explicitly(notice_ui.window());
+            notice_ui.invoke_focus_first_action();
+            let snapshot = {
+                let mut st = notice_state.borrow_mut();
+                st.set_focus_check_text(report.clone());
+                let log = st.record_event_log(report);
+                println!("{log}");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_notice_diagnostics_to_main(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_refresh_focus_info(move || {
+            let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade())
+            else {
+                return;
+            };
+            let summary =
+                notice_platform::current_focus_summary(main_ui.window(), notice_ui.window());
+            let snapshot = {
+                let mut st = notice_state.borrow_mut();
+                st.set_focus_check_text(summary);
+                st.snapshot()
+            };
+            sync_notice_diagnostics_to_main(&main_ui, &snapshot);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let delayed_notice_timer = Rc::clone(&delayed_notice_timer);
+        let rescheduled_timers = Rc::clone(&rescheduled_timers);
+        ui.on_reset_notices(move || {
+            delayed_notice_timer.borrow_mut().take();
+            rescheduled_timers.borrow_mut().clear();
+            let log = notice_state.borrow_mut().reset();
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+        });
+    }
+
+    // メインウィンドウ上部欄（MainNoticeBar）の操作コールバック
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_notice_acknowledge(move |id| {
+            handle_notice_acknowledge(id, "メイン上部", &main_weak, &notice_weak, &notice_state);
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let rescheduled_timers = Rc::clone(&rescheduled_timers);
+        ui.on_notice_remind_again(move |id| {
+            handle_notice_remind_again(
+                id,
+                "メイン上部",
+                &main_weak,
+                &notice_weak,
+                &notice_state,
+                &rescheduled_timers,
+            );
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_notice_open_card(move |id| {
+            handle_notice_open_card(id, "メイン上部", &main_weak, &notice_weak, &notice_state);
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_notice_postpone_tomorrow(move |id| {
+            handle_notice_postpone_tomorrow(
+                id,
+                "メイン上部",
+                &main_weak,
+                &notice_weak,
+                &notice_state,
+            );
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        ui.on_notice_acknowledge_all(move || {
+            handle_notice_acknowledge_all("メイン上部", &main_weak, &notice_weak, &notice_state);
+        });
+    }
+
+    // 2つ目の「知らせの窓」（NoticeWindow）の操作コールバック
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        notice_ui.on_acknowledge(move |id| {
+            handle_notice_acknowledge(id, "知らせの窓", &main_weak, &notice_weak, &notice_state);
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let rescheduled_timers = Rc::clone(&rescheduled_timers);
+        notice_ui.on_remind_again(move |id| {
+            handle_notice_remind_again(
+                id,
+                "知らせの窓",
+                &main_weak,
+                &notice_weak,
+                &notice_state,
+                &rescheduled_timers,
+            );
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        notice_ui.on_open_card(move |id| {
+            handle_notice_open_card(id, "知らせの窓", &main_weak, &notice_weak, &notice_state);
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        notice_ui.on_postpone_tomorrow(move |id| {
+            handle_notice_postpone_tomorrow(
+                id,
+                "知らせの窓",
+                &main_weak,
+                &notice_weak,
+                &notice_state,
+            );
+        });
+    }
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        notice_ui.on_acknowledge_all(move || {
+            handle_notice_acknowledge_all("知らせの窓", &main_weak, &notice_weak, &notice_state);
+        });
+    }
+
     ui.run()?;
     Ok(())
 }
@@ -853,5 +1402,41 @@ mod tests {
         assert_eq!(parse_drop_args(-1, 0), None);
         assert_eq!(parse_drop_args(2, 0), None);
         assert_eq!(parse_drop_args(0, -1), None);
+    }
+
+    #[test]
+    fn to_ui_notices_preserves_fields_and_order() {
+        use slint::Model;
+
+        let items = vec![
+            notice::NoticeItem {
+                id: 7,
+                header_text: "9:30 の知らせ".to_string(),
+                title: "歯医者".to_string(),
+                detail_text: "10:00〜11:00（あと30分）".to_string(),
+                is_task: false,
+                is_missed: true,
+            },
+            notice::NoticeItem {
+                id: 3,
+                header_text: "13:00 の知らせ".to_string(),
+                title: "買い物".to_string(),
+                detail_text: "今日（やること）".to_string(),
+                is_task: true,
+                is_missed: false,
+            },
+        ];
+        let model = to_ui_notices(&items);
+        assert_eq!(model.row_count(), 2);
+        let first = model.row_data(0).expect("1件目が取得できるはず");
+        assert_eq!(first.id, 7);
+        assert_eq!(first.title.as_str(), "歯医者");
+        assert!(!first.is_task);
+        assert!(first.is_missed);
+
+        let second = model.row_data(1).expect("2件目が取得できるはず");
+        assert_eq!(second.id, 3);
+        assert!(second.is_task);
+        assert!(!second.is_missed);
     }
 }

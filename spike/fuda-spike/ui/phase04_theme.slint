@@ -166,6 +166,7 @@ component LineHeightColumn inherits Rectangle {
 }
 
 export component Phase04ThemeView inherits Rectangle {
+    callback font-base-selected(length);
     background: Theme.bg;
 
     ScrollView {
@@ -214,6 +215,7 @@ export component Phase04ThemeView inherits Rectangle {
                             selected: Theme.font-base == 16px;
                             clicked => {
                                 Theme.font-base = 16px;
+                                root.font-base-selected(16px);
                             }
                         }
 
@@ -222,6 +224,7 @@ export component Phase04ThemeView inherits Rectangle {
                             selected: Theme.font-base == 18px;
                             clicked => {
                                 Theme.font-base = 18px;
+                                root.font-base-selected(18px);
                             }
                         }
 
@@ -230,6 +233,7 @@ export component Phase04ThemeView inherits Rectangle {
                             selected: Theme.font-base == 22px;
                             clicked => {
                                 Theme.font-base = 22px;
+                                root.font-base-selected(22px);
                             }
                         }
 
@@ -238,6 +242,7 @@ export component Phase04ThemeView inherits Rectangle {
                             selected: Theme.font-base == 26px;
                             clicked => {
                                 Theme.font-base = 26px;
+                                root.font-base-selected(26px);
                             }
                         }
                     }

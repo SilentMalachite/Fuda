@@ -1,0 +1,427 @@
+// Phase 0-7: 知らせの窓（NoticeWindow）とメインウィンドウ上部「いま出ている知らせ」欄（MainNoticeBar）
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// Rust 側から渡す知らせ 1 件の表示データ
+export struct SpikeNoticeItem {
+    id: int,
+    header-text: string,
+    title: string,
+    detail-text: string,
+    is-task: bool,
+    is-missed: bool,
+}
+
+// 知らせ操作用の文字付きボタン（最小 44px、3px フォーカス枠、アイコンのみ禁止）
+component NoticeActionButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    in property <bool> primary: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.notice-btn-min-width;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        background: root.primary ? Theme.accent : (touch.pressed ? Theme.select : Theme.surface);
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+// 知らせ 1 件分のカード表示（NoticeWindow と MainNoticeBar で共通利用）
+export component NoticeItemCard inherits Rectangle {
+    in property <SpikeNoticeItem> item;
+    in property <bool> actions-enabled: true;
+
+    callback acknowledge(int);
+    callback remind-again(int);
+    callback open-card(int);
+    callback postpone-tomorrow(int);
+
+    public function focus-primary() {
+        ack-btn.focus();
+    }
+
+    background: Theme.bg;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        Text {
+            text: root.item.header-text;
+            font-size: Theme.font-small;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            line-height-factor: Theme.line-height;
+        }
+
+        Text {
+            text: root.item.title;
+            font-size: Theme.font-base;
+            font-weight: 700;
+            color: Theme.text;
+            wrap: word-wrap;
+            line-height-factor: Theme.line-height;
+        }
+
+        Text {
+            text: root.item.detail-text;
+            font-size: Theme.font-small;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            line-height-factor: Theme.line-height;
+        }
+
+        FlexboxLayout {
+            spacing: Theme.space-2;
+            flex-wrap: wrap;
+            alignment: start;
+
+            ack-btn := NoticeActionButton {
+                enabled: root.actions-enabled;
+                label: @tr("わかった");
+                accessible-name: @tr("{} の知らせをわかったにする", root.item.title);
+                primary: true;
+                clicked => {
+                    root.acknowledge(root.item.id);
+                }
+            }
+
+            NoticeActionButton {
+                enabled: root.actions-enabled;
+                label: @tr("10分後にもう一度");
+                accessible-name: @tr("{} を10分後にもう一度知らせる", root.item.title);
+                clicked => {
+                    root.remind-again(root.item.id);
+                }
+            }
+
+            if root.item.is-task: NoticeActionButton {
+                enabled: root.actions-enabled;
+                label: @tr("あとで（明日）");
+                accessible-name: @tr("{} を明日に移す", root.item.title);
+                clicked => {
+                    root.postpone-tomorrow(root.item.id);
+                }
+            }
+
+            NoticeActionButton {
+                enabled: root.actions-enabled;
+                label: @tr("開く");
+                accessible-name: @tr("{} のカードを開く", root.item.title);
+                clicked => {
+                    root.open-card(root.item.id);
+                }
+            }
+        }
+    }
+}
+
+// メインウィンドウ最上部「いま出ている知らせ」欄（Tab 順先頭・Ctrl/⌘+Shift+R で移動）
+export component MainNoticeBar inherits Rectangle {
+    in property <[SpikeNoticeItem]> items;
+    in property <bool> has-missed: false;
+
+    callback acknowledge(int);
+    callback remind-again(int);
+    callback open-card(int);
+    callback postpone-tomorrow(int);
+    callback acknowledge-all();
+
+    public function focus-first-action() {
+        if (root.items.length > 0) {
+            first-card.focus-primary();
+        }
+    }
+
+    visible: root.items.length > 0;
+    height: root.items.length > 0 ? content-layout.preferred-height : 0px;
+    clip: true;
+    background: Theme.surface;
+    border-width: root.items.length > 0 ? Theme.notice-border-width : 0px;
+    border-color: Theme.accent;
+
+    content-layout := VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: space-between;
+
+            Text {
+                text: root.has-missed ? @tr("いま出ている知らせ（閉じているあいだの知らせあり）") : @tr("いま出ている知らせ");
+                font-size: Theme.font-base;
+                font-weight: 700;
+                color: Theme.accent;
+                wrap: word-wrap;
+                line-height-factor: Theme.line-height;
+                horizontal-stretch: 1;
+            }
+
+            Text {
+                text: @tr("Ctrl/⌘+Shift+R で移動");
+                font-size: Theme.font-small;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        bar-scroll := ScrollView {
+            max-height: Theme.main-notice-bar-max-height;
+
+            VerticalLayout {
+                width: bar-scroll.visible-width;
+                spacing: Theme.space-2;
+
+                // 先頭カードは Ctrl/⌘+Shift+R の直接フォーカス先として保持する
+                first-card := NoticeItemCard {
+                    visible: root.items.length > 0;
+                    height: root.items.length > 0 ? self.preferred-height : 0px;
+                    clip: true;
+                    actions-enabled: root.items.length > 0;
+                    item: root.items.length > 0 ? root.items[0] : {
+                        id: -1,
+                        header-text: "",
+                        title: "",
+                        detail-text: "",
+                        is-task: false,
+                        is-missed: false,
+                    };
+                    acknowledge(id) => {
+                        root.acknowledge(id);
+                    }
+                    remind-again(id) => {
+                        root.remind-again(id);
+                    }
+                    open-card(id) => {
+                        root.open-card(id);
+                    }
+                    postpone-tomorrow(id) => {
+                        root.postpone-tomorrow(id);
+                    }
+                }
+
+                for item[idx] in root.items: Rectangle {
+                    visible: idx > 0;
+                    height: idx > 0 ? card.preferred-height : 0px;
+                    clip: true;
+
+                    card := NoticeItemCard {
+                        width: 100%;
+                        actions-enabled: idx > 0;
+                        item: item;
+                        acknowledge(id) => {
+                            root.acknowledge(id);
+                        }
+                        remind-again(id) => {
+                            root.remind-again(id);
+                        }
+                        open-card(id) => {
+                            root.open-card(id);
+                        }
+                        postpone-tomorrow(id) => {
+                            root.postpone-tomorrow(id);
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.items.length >= 2: HorizontalLayout {
+            alignment: end;
+
+            NoticeActionButton {
+                label: @tr("全部わかった（{}件）", root.items.length);
+                accessible-name: @tr("出ている知らせをすべてわかったにする");
+                clicked => {
+                    root.acknowledge-all();
+                }
+            }
+        }
+    }
+}
+
+// 2つ目の窓: いつも手前・フォーカス非奪取・作業領域隅配置・高さ上限60%スクロール・下端［全部わかった］固定
+export component NoticeWindow inherits Window {
+    title: @tr("fuda の知らせ");
+    always-on-top: true;
+    no-frame: true;
+    background: Theme.surface;
+    default-font-family: "BIZ UDPGothic";
+    default-font-size: Theme.font-base;
+
+    in property <[SpikeNoticeItem]> items;
+    in property <bool> has-missed: false;
+
+    out property <length> header-preferred-height: root.has-missed ? missed-header.preferred-height : 0px;
+    out property <length> list-preferred-height: notice-list.preferred-height;
+    out property <length> footer-preferred-height: root.items.length >= 2 ? footer-bar.preferred-height : 0px;
+
+    callback acknowledge(int);
+    callback remind-again(int);
+    callback open-card(int);
+    callback postpone-tomorrow(int);
+    callback acknowledge-all();
+
+    public function focus-first-action() {
+        if (root.items.length > 0) {
+            first-notice-card.focus-primary();
+        }
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.surface;
+        border-width: Theme.notice-border-width;
+        border-color: Theme.accent;
+        border-radius: Theme.radius;
+
+        VerticalLayout {
+            padding: Theme.space-3;
+            spacing: Theme.space-2;
+
+            missed-header := Rectangle {
+                visible: root.has-missed;
+                height: root.has-missed ? missed-header-text.preferred-height + Theme.space-1 : 0px;
+                clip: true;
+
+                missed-header-text := Text {
+                    width: 100%;
+                    text: @tr("閉じているあいだの知らせ");
+                    font-size: Theme.font-base;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            scroll := ScrollView {
+                vertical-stretch: 1;
+
+                notice-list := VerticalLayout {
+                    width: scroll.visible-width;
+                    spacing: Theme.space-2;
+
+                    first-notice-card := NoticeItemCard {
+                        visible: root.items.length > 0;
+                        height: root.items.length > 0 ? self.preferred-height : 0px;
+                        clip: true;
+                        actions-enabled: root.items.length > 0;
+                        item: root.items.length > 0 ? root.items[0] : {
+                            id: -1,
+                            header-text: "",
+                            title: "",
+                            detail-text: "",
+                            is-task: false,
+                            is-missed: false,
+                        };
+                        acknowledge(id) => {
+                            root.acknowledge(id);
+                        }
+                        remind-again(id) => {
+                            root.remind-again(id);
+                        }
+                        open-card(id) => {
+                            root.open-card(id);
+                        }
+                        postpone-tomorrow(id) => {
+                            root.postpone-tomorrow(id);
+                        }
+                    }
+
+                    for item[idx] in root.items: Rectangle {
+                        visible: idx > 0;
+                        height: idx > 0 ? card.preferred-height : 0px;
+                        clip: true;
+
+                        card := NoticeItemCard {
+                            width: 100%;
+                            actions-enabled: idx > 0;
+                            item: item;
+                            acknowledge(id) => {
+                                root.acknowledge(id);
+                            }
+                            remind-again(id) => {
+                                root.remind-again(id);
+                            }
+                            open-card(id) => {
+                                root.open-card(id);
+                            }
+                            postpone-tomorrow(id) => {
+                                root.postpone-tomorrow(id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            footer-bar := HorizontalLayout {
+                visible: root.items.length >= 2;
+                height: root.items.length >= 2 ? ack-all-btn.preferred-height : 0px;
+                alignment: end;
+
+                ack-all-btn := NoticeActionButton {
+                    enabled: root.items.length >= 2;
+                    label: @tr("全部わかった（{}件）", root.items.length);
+                    accessible-name: @tr("出ている知らせをすべてわかったにする");
+                    clicked => {
+                        root.acknowledge-all();
+                    }
+                }
+            }
+        }
+    }
+}

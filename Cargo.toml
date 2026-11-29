@@ -10,6 +10,7 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+raw-window-handle = "0.6.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
-slint = { version = "=1.19.0", features = ["unstable-fontique-012"] }
+slint = { version = "=1.19.0", features = ["unstable-fontique-012", "unstable-winit-030", "raw-window-handle-06"] }
 slint-build = "=1.19.0"
