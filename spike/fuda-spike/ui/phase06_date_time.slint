@@ -1,0 +1,444 @@
+// Phase 0-6 確認ビュー: DatePickerPopup と TimePickerPopup の日本語・24時間・月曜はじまり検証
+import { DatePickerPopup, Date, TimePickerPopup, Time, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// 操作用の文字付きボタン（最小 44×44px・3px フォーカス枠・選択／主ボタンの明示表示）
+component PickerActionButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    in property <bool> selected: false;
+    in property <bool> primary: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+        background: root.primary ? Theme.accent : (root.selected ? Theme.select : ((root.enabled && touch.pressed) ? Theme.select : Theme.surface));
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        // 選択中の下線（3px フォーカス枠と重ならない内側へ配置し、色だけに頼らず示す）
+        if root.selected && !root.primary: Rectangle {
+            x: Theme.space-2;
+            y: parent.height - Theme.focus-width - Theme.indicator-height - Theme.border-width;
+            width: parent.width - Theme.space-2 * 2;
+            height: Theme.indicator-height;
+            background: Theme.accent;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Phase06DateTimeView inherits Rectangle {
+    in property <string> selected-date-label: "";
+    in property <int> picker-year: 2026;
+    in property <int> picker-month: 11;
+    in property <int> picker-day: 19;
+    in property <bool> has-date: true;
+
+    in property <string> selected-time-label: "";
+    in property <int> picker-hour: 10;
+    in property <int> picker-minute: 0;
+    in property <bool> has-time: true;
+    in property <bool> use-24-hour-format: true;
+    in property <string> log-text: "";
+
+    callback select-date-preset(int);
+    callback date-accepted(int, int, int);
+    callback date-canceled();
+    callback set-use-24-hour-format(bool);
+    callback select-time-preset(int);
+    callback time-accepted(int, int, int);
+    callback time-canceled();
+    callback reset-date-time();
+
+    background: Theme.bg;
+
+    // PopupWindow は ScrollView の外に配置し、スクロール位置に引きずられないようにする
+    date_picker := DatePickerPopup {
+        x: Theme.popup-offset-x;
+        y: Theme.popup-offset-y;
+        title: @tr("日付を選ぶ");
+        date: { year: root.picker-year, month: root.picker-month, day: root.picker-day };
+        accepted(d) => {
+            root.date-accepted(d.year, d.month, d.day);
+        }
+        canceled => {
+            root.date-canceled();
+        }
+    }
+
+    time_picker := TimePickerPopup {
+        x: Theme.popup-offset-x;
+        y: Theme.popup-offset-y;
+        title: @tr("時刻を選ぶ");
+        use-24-hour-format: root.use-24-hour-format;
+        time: { hour: root.picker-hour, minute: root.picker-minute, second: 0 };
+        accepted(t) => {
+            root.time-accepted(t.hour, t.minute, t.second);
+        }
+        canceled => {
+            root.time-canceled();
+        }
+    }
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // ヘッダー
+            VerticalLayout {
+                spacing: Theme.space-1;
+
+                Text {
+                    text: @tr("Phase 0-6: DatePickerPopup と TimePickerPopup の確認");
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+
+                Text {
+                    text: @tr("Slint 標準ピッカーが日本語・24時間・月曜はじまり・Theme 追従に対応しているかを実機で確かめます。");
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            // 1. 日付（DatePickerPopup）
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("1. 日付（DatePickerPopup）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("いまの日付: {}", root.selected-date-label);
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        PickerActionButton {
+                            label: @tr("日付を選ぶ");
+                            accessible-name: @tr("DatePickerPopup を開いて日付を選ぶ");
+                            primary: true;
+                            clicked => {
+                                date_picker.show();
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("11/19（木）");
+                            accessible-name: @tr("日付を 2026年11月19日 木曜日にする");
+                            clicked => {
+                                root.select-date-preset(0);
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("11/20（金）");
+                            accessible-name: @tr("日付を 2026年11月20日 金曜日にする");
+                            clicked => {
+                                root.select-date-preset(1);
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("来週の月曜");
+                            accessible-name: @tr("日付を来週の月曜日 2026年11月23日にする");
+                            clicked => {
+                                root.select-date-preset(2);
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("なし");
+                            accessible-name: @tr("日付をなしにする");
+                            selected: !root.has-date;
+                            clicked => {
+                                root.select-date-preset(3);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. 時刻（TimePickerPopup）
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("2. 時刻（TimePickerPopup）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("いまの時刻: {}", root.selected-time-label);
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: root.has-date ? Theme.accent : Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    if !root.has-date: Text {
+                        text: @tr("日付を決めると、時刻を選べます");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        PickerActionButton {
+                            label: @tr("24時間表示（既定）");
+                            selected: root.use-24-hour-format;
+                            clicked => {
+                                root.set-use-24-hour-format(true);
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("12時間表示（比較用）");
+                            selected: !root.use-24-hour-format;
+                            clicked => {
+                                root.set-use-24-hour-format(false);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        PickerActionButton {
+                            label: @tr("時刻を選ぶ");
+                            accessible-name: @tr("TimePickerPopup を開いて時刻を選ぶ");
+                            primary: true;
+                            enabled: root.has-date;
+                            clicked => {
+                                time_picker.show();
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("09:30");
+                            accessible-name: @tr("時刻を 09:30 にする");
+                            enabled: root.has-date;
+                            clicked => {
+                                root.select-time-preset(0);
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("15:00");
+                            accessible-name: @tr("時刻を 15:00 にする");
+                            enabled: root.has-date;
+                            clicked => {
+                                root.select-time-preset(1);
+                            }
+                        }
+
+                        PickerActionButton {
+                            label: @tr("終日");
+                            accessible-name: @tr("時刻を消して終日にする");
+                            enabled: root.has-date;
+                            selected: root.has-date && !root.has-time;
+                            clicked => {
+                                root.select-time-preset(2);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. 実機確認ポイント
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("3. Slint 1.19.0 確認ポイント（実機チェック用）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("・DatePickerPopup: 曜日が日曜はじまり固定（月曜はじまり不可）、月名・曜日・OK/Cancel が英語か");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("・TimePickerPopup: 24時間表示が 2 重円アナログ時計＋5分刻みか、時計盤で Tab/矢印操作ができるか");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("・見た目: 「0-4 テーマ」で 26px に変えたあと、ピッカー内部の文字サイズや配色が追従するか");
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 4. 操作ログとリセット
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: Theme.space-2;
+
+                        Text {
+                            text: @tr("操作ログ（最新が上・最大 12 件）");
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            line-height-factor: Theme.line-height;
+                        }
+
+                        PickerActionButton {
+                            label: @tr("最初の状態に戻す");
+                            clicked => {
+                                root.reset-date-time();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg;
+                        border-width: Theme.border-width;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+                        min-height: Theme.log-box-min-height;
+
+                        VerticalLayout {
+                            padding: Theme.space-3;
+
+                            Text {
+                                text: root.log-text != "" ? root.log-text : @tr("（ピッカーやボタンを押すと、ここに受信した値が記録されます）");
+                                font-size: Theme.font-small;
+                                color: root.log-text != "" ? Theme.text : Theme.text-muted;
+                                wrap: word-wrap;
+                                line-height-factor: Theme.line-height;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

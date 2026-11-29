@@ -3,23 +3,24 @@
 > セッションの始めに、まずこのファイルを読む。作業の区切りごとに書き直す。
 > 途中で止まっても、次の人（次のセッションの AI も）がこのファイルだけで続きを始められるように書く。
 
-最終更新: 2026-11-28
+最終更新: 2026-11-29
 
 ## いまの状態（1行）
 
-Phase 0-5（`DragArea` / `DropArea` による 2 列間カード移動と挿入線表示）完了・macOS 実機確認済み。次は Phase 0-6（`DatePickerPopup` と `TimePickerPopup` の確認）。
+Phase 0-6（`DatePickerPopup` と `TimePickerPopup` の確認）完了・macOS 実機確認済み。次は Phase 0-7（知らせの窓）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-6（`DatePickerPopup` と `TimePickerPopup` を日本語・24時間・月曜はじまりで使えるか確認）を `spike/fuda-spike` に実装して確認する。
+ROADMAP Phase 0-7（2つ目の窓を `always-on-top`・非アクティブ／フォーカス非奪取・作業領域隅配置・高さ上限 60% スクロール・メインウィンドウ上部欄同期等で確認）を `spike/` に実装して確認する。
 
 ## 最後にやったこと
 
-- Phase 0-5 向けに `spike/fuda-spike/src/board_drag.rs`（`BoardDragSpikeState`・`set_user_data` 専用 `DataTransfer` 変換・無操作境界判定・同一列インデックス補正・単体テスト）、`ui/phase05_drag_drop.slint`、`ui/theme.slint`、`ui/main.slint`、`src/main.rs` を実装。
-- 独立コードレビュー指摘の「キーボード／ボタン移動時のフォーカス喪失」に対し、`pending-focus-card-id` / `pending-focus-role` と `init =>` によるフォーカス復元対応および単体テストを追加。
-- macOS 実機でドラッグ＆ドロップ・挿入線・`⌘+↑↓←→`・ボタン操作・960×640・26px 表示・外部テキスト非受理を確認し、`docs/ROADMAP.md` を更新。
+- `spike/fuda-spike/src/date_time_picker.rs`（`SimpleDate`・`SimpleTime`・`DateTimePickerSpikeState`・不変条件ガード・単体テスト 4 件）、`ui/phase06_date_time.slint`、`ui/theme.slint`、`ui/main.slint`、`src/main.rs` を実装し、`cargo fmt --all` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace`（全 21 件 PASS）を確認。
+- `i-slint-compiler-1.19.0` / `i-slint-core-1.19.0` の `DatePickerPopup` / `TimePickerPopup` 実装を調査し、macOS 実機で日本語・月曜はじまり・24時間表示・キーボード操作・`Theme`（26px・960×640）非追従の挙動を確認して `docs/ROADMAP.md` を更新。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-29 Phase 0-6（`DatePickerPopup` / `TimePickerPopup` 調査）: Slint 1.19.0 標準の `DatePickerPopup` は `month_offset()` が日曜はじまり固定・英語固定・`mm/dd/yyyy` 入力固定・年リスト `2024..=2043` 固定で `Theme` 配色／26px 非追従、`TimePickerPopup` は 24時間表示（`use-24-hour-format: true`）は可能だが 2 重円アナログ時計盤がキーボード非対応・英語・`Theme` 非追従かつ入力モードに負数入力許可の制約がある。外部クレートは増やさず、本番（Phase 2〜3）では Slint の `PopupWindow`＋`Theme` による自作ピッカー部品へ差し替える回避策を 0-16 で確定する方針。
 
 - 2026-11-28 Phase 0-5（`DragArea` / `DropArea`）: Slint 1.19.0 の `DragArea` は `DataTransfer::set_user_data` のみ設定すると `has_native_data()==false` となり、OS ネイティブドラッグを介さないインウィンドウ専用ドラッグ（外部テキスト等自動拒否）として動作する。各カード全体＋列末尾空き領域を `DropArea` として `event.position.y >= self.height / 2` で上下 3px 挿入線を切替（無操作境界は `DragAction.none`）、`DropArea`/`DragArea` 内の高さは `min-height`/`preferred-height` で明示伝播、モデル再構築時のキーボード／ボタン操作フォーカスは `pending-focus-card-id` / `pending-focus-role` と `init =>` で復元する方式を macOS 実機（960×640・26px 含む）で確認。
 

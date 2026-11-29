@@ -23,7 +23,7 @@
 - [ ] 0-3b 同じ `LineEdit` / `TextEdit` の日本語入力確認を Windows で行う。
 - [x] 0-4 `Theme.font-base` を 16 → 26 に切り替えて、文字・固定幅時刻欄・行間（`line-height-factor: 1.6`）が追従するか。余白は SPEC §7.1 に従い固定論理 px とし、`0-2` タブを含め 960×640・26px で横溢れしないこと。（§7.1）（macOS 目視確認＋H-1/H-4 修正反映済み）
 - [x] 0-5 `DragArea` / `DropArea` で、2つの列の間でカードを動かす。置く位置の線を出す。（§5.6）（macOS 実機確認済み。`set_user_data` 専用インウィンドウドラッグ、案 A の上下半分判定による 3px 挿入線・無操作境界除外、`⌘+↑↓←→`・ボタン代替操作とフォーカス復元、960×640・26px 表示、外部テキスト非受理を確認）
-- [ ] 0-6 `DatePickerPopup` と `TimePickerPopup` が使えるか。日本語・24時間・月曜はじまりで出せるか。（§5.8）
+- [x] 0-6 `DatePickerPopup` と `TimePickerPopup` が使えるか。日本語・24時間・月曜はじまりで出せるか。（§5.8）（macOS 実機確認済み。標準 `DatePickerPopup` は日曜はじまり・英語固定・`Theme` 非追従、`TimePickerPopup` は 24時間表示可だが時計盤キーボード非対応・英語・`Theme` 非追従のため、本番は Slint 自作 `PopupWindow`＋`Theme` へ差し替える方針）
 
 ### 知らせ（ここがいちばん大事）
 - [ ] 0-7 2つ目の窓（知らせの窓）を `always-on-top` で画面の隅に出す。

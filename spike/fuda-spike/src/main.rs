@@ -1,6 +1,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 mod board_drag;
+mod date_time_picker;
 mod fonts;
 
 use std::cell::RefCell;
@@ -223,6 +224,21 @@ fn sync_board_view(
     ui.set_board_log_text(snapshot.log_text.as_str().into());
 }
 
+/// `DateTimePickerSnapshot` の表示状態とログをウィンドウへ反映する
+fn sync_date_time_view(ui: &SpikeWindow, snapshot: &date_time_picker::DateTimePickerSnapshot) {
+    ui.set_picker_selected_date_label(snapshot.selected_date_label.as_str().into());
+    ui.set_picker_year(snapshot.picker_year);
+    ui.set_picker_month(snapshot.picker_month);
+    ui.set_picker_day(snapshot.picker_day);
+    ui.set_picker_has_date(snapshot.has_date);
+    ui.set_picker_selected_time_label(snapshot.selected_time_label.as_str().into());
+    ui.set_picker_hour(snapshot.picker_hour);
+    ui.set_picker_minute(snapshot.picker_minute);
+    ui.set_picker_has_time(snapshot.has_time);
+    ui.set_picker_use_24_hour_format(snapshot.use_24_hour_format);
+    ui.set_picker_log_text(snapshot.log_text.as_str().into());
+}
+
 fn main() -> anyhow::Result<()> {
     let version = sqlite_version()?;
     println!("SQLite version: {version}");
@@ -441,6 +457,149 @@ fn main() -> anyhow::Result<()> {
             println!("{log}");
             if let Some(window) = weak.upgrade() {
                 sync_board_view(&window, &snapshot, PendingFocus::none());
+            }
+        });
+    }
+
+    // Phase 0-6: DatePickerPopup / TimePickerPopup の配線
+    let date_time_state = Rc::new(RefCell::new(
+        date_time_picker::DateTimePickerSpikeState::new(),
+    ));
+    {
+        let snapshot = date_time_state.borrow().snapshot();
+        sync_date_time_view(&ui, &snapshot);
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_select_date_preset(move |idx| {
+            let Some(preset) = date_time_picker::DatePreset::from_index(idx) else {
+                return;
+            };
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.apply_date_preset(preset);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_date_accepted(move |year, month, day| {
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.on_date_accepted(year, month, day);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_date_canceled(move || {
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.on_date_canceled();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_set_use_24_hour_format(move |use_24h| {
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.set_use_24_hour_format(use_24h);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_select_time_preset(move |idx| {
+            let Some(preset) = date_time_picker::TimePreset::from_index(idx) else {
+                return;
+            };
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.apply_time_preset(preset);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_time_accepted(move |hour, minute, second| {
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.on_time_accepted(hour, minute, second);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_time_canceled(move || {
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.on_time_canceled();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let date_time_state = Rc::clone(&date_time_state);
+        ui.on_reset_date_time(move || {
+            let (log, snapshot) = {
+                let mut st = date_time_state.borrow_mut();
+                let log = st.reset();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(window) = weak.upgrade() {
+                sync_date_time_view(&window, &snapshot);
             }
         });
     }

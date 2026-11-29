@@ -1,10 +1,11 @@
-// Phase 0 確認用メインウィンドウ（タブ切替で Phase 0-2〜0-5 を切り替え）
+// Phase 0 確認用メインウィンドウ（タブ切替で Phase 0-2〜0-6 を切り替え）
 // フォントは GPLv3 と SIL OFL 1.1 の分離のため Rust 側で起動時に外部ファイルから読み込む
 import { Theme } from "theme.slint";
 import { Phase02FontView } from "phase02_font.slint";
 import { Phase03ImeView } from "phase03_ime.slint";
 import { Phase04ThemeView } from "phase04_theme.slint";
 import { Phase05DragDropView, SpikeBoardCard } from "phase05_drag_drop.slint";
+import { Phase06DateTimeView } from "phase06_date_time.slint";
 
 // タブ切り替えボタン（最小高さ 44px、3px フォーカス枠、色だけに頼らない選択表示）
 component TabButton inherits FocusScope {
@@ -73,7 +74,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-5: DragArea と DropArea)");
+    title: @tr("fuda 技術確認 (Phase 0-6: DatePickerPopup と TimePickerPopup)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -82,8 +83,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: Phase 0-2 フォント、1: Phase 0-3 日本語入力、2: Phase 0-4 テーマ・行間、3: Phase 0-5 ドラッグ（初期表示）
-    in-out property <int> active-tab: 3;
+    // 0: Phase 0-2 フォント、1: Phase 0-3 日本語入力、2: Phase 0-4 テーマ・行間、3: Phase 0-5 ドラッグ、4: Phase 0-6 日付・時刻（初期表示）
+    in-out property <int> active-tab: 4;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -118,6 +119,28 @@ export component SpikeWindow inherits Window {
     callback move-card-other-col(int, int);
     callback reset-board();
 
+    // Phase 0-6 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <string> picker-selected-date-label: "";
+    in property <int> picker-year: 2026;
+    in property <int> picker-month: 11;
+    in property <int> picker-day: 19;
+    in property <bool> picker-has-date: true;
+    in property <string> picker-selected-time-label: "";
+    in property <int> picker-hour: 10;
+    in property <int> picker-minute: 0;
+    in property <bool> picker-has-time: true;
+    in property <bool> picker-use-24-hour-format: true;
+    in property <string> picker-log-text: "";
+
+    callback select-date-preset(int);
+    callback date-accepted(int, int, int);
+    callback date-canceled();
+    callback set-use-24-hour-format(bool);
+    callback select-time-preset(int);
+    callback time-accepted(int, int, int);
+    callback time-canceled();
+    callback reset-date-time();
+
     VerticalLayout {
         width: 100%;
         height: 100%;
@@ -145,7 +168,7 @@ export component SpikeWindow inherits Window {
                 }
 
                 TabButton {
-                    label: @tr("0-3 日本語入力");
+                    label: @tr("0-3 入力");
                     selected: root.active-tab == 1;
                     clicked => {
                         root.active-tab = 1;
@@ -153,7 +176,7 @@ export component SpikeWindow inherits Window {
                 }
 
                 TabButton {
-                    label: @tr("0-4 テーマ・行間");
+                    label: @tr("0-4 テーマ");
                     selected: root.active-tab == 2;
                     clicked => {
                         root.active-tab = 2;
@@ -165,6 +188,14 @@ export component SpikeWindow inherits Window {
                     selected: root.active-tab == 3;
                     clicked => {
                         root.active-tab = 3;
+                    }
+                }
+
+                TabButton {
+                    label: @tr("0-6 日付・時刻");
+                    selected: root.active-tab == 4;
+                    clicked => {
+                        root.active-tab = 4;
                     }
                 }
             }
@@ -239,6 +270,45 @@ export component SpikeWindow inherits Window {
             }
             reset-board => {
                 root.reset-board();
+            }
+        }
+
+        if root.active-tab == 4: Phase06DateTimeView {
+            vertical-stretch: 1;
+            selected-date-label: root.picker-selected-date-label;
+            picker-year: root.picker-year;
+            picker-month: root.picker-month;
+            picker-day: root.picker-day;
+            has-date: root.picker-has-date;
+            selected-time-label: root.picker-selected-time-label;
+            picker-hour: root.picker-hour;
+            picker-minute: root.picker-minute;
+            has-time: root.picker-has-time;
+            use-24-hour-format: root.picker-use-24-hour-format;
+            log-text: root.picker-log-text;
+            select-date-preset(idx) => {
+                root.select-date-preset(idx);
+            }
+            date-accepted(y, m, d) => {
+                root.date-accepted(y, m, d);
+            }
+            date-canceled => {
+                root.date-canceled();
+            }
+            set-use-24-hour-format(use24) => {
+                root.set-use-24-hour-format(use24);
+            }
+            select-time-preset(idx) => {
+                root.select-time-preset(idx);
+            }
+            time-accepted(h, m, s) => {
+                root.time-accepted(h, m, s);
+            }
+            time-canceled => {
+                root.time-canceled();
+            }
+            reset-date-time => {
+                root.reset-date-time();
             }
         }
     }
