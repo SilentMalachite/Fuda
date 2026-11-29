@@ -2,14 +2,16 @@
 // フォントは GPLv3 と SIL OFL 1.1 の分離のため Rust 側で起動時に外部ファイルから読み込む
 import { Theme } from "theme.slint";
 import { MainNoticeBar, NoticeWindow, SpikeNoticeItem } from "notice.slint";
+import { FudaTrayIcon } from "tray.slint";
 import { Phase02FontView } from "phase02_font.slint";
 import { Phase03ImeView } from "phase03_ime.slint";
 import { Phase04ThemeView } from "phase04_theme.slint";
 import { Phase05DragDropView, SpikeBoardCard } from "phase05_drag_drop.slint";
 import { Phase06DateTimeView } from "phase06_date_time.slint";
 import { Phase07NoticeView } from "phase07_notice.slint";
+import { Phase08TrayView } from "phase08_tray.slint";
 
-export { Theme, NoticeWindow, SpikeNoticeItem }
+export { Theme, NoticeWindow, SpikeNoticeItem, FudaTrayIcon }
 
 // タブ切り替えボタン（最小高さ 44px、3px フォーカス枠、色だけに頼らない選択表示）
 component TabButton inherits FocusScope {
@@ -78,7 +80,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-7: 知らせの窓)");
+    title: @tr("fuda 技術確認 (Phase 0-8: SystemTrayIcon と背景動作)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -87,8 +89,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ（初期表示）
-    in-out property <int> active-tab: 5;
+    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ（初期表示）
+    in-out property <int> active-tab: 6;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -171,6 +173,28 @@ export component SpikeWindow inherits Window {
     callback notice-open-card(int);
     callback notice-postpone-tomorrow(int);
     callback notice-acknowledge-all();
+
+    // Phase 0-8 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <int> tray-close-behavior: 0;
+    in property <bool> tray-visible: true;
+    in property <bool> tray-timer-running: true;
+    in property <int> tray-total-ticks: 0;
+    in property <int> tray-hidden-ticks: 0;
+    in property <string> tray-next-reminder-text: "";
+    in property <string> tray-pending-message: "";
+    in property <string> tray-inbox-text: "";
+    in property <string> tray-log-text: "";
+    in-out property <string> tray-quick-inbox-text: "";
+    in-out property <bool> tray-pending-focus-inbox: false;
+
+    callback tray-set-close-behavior(int);
+    callback tray-toggle-visible();
+    callback tray-toggle-bg-timer();
+    callback tray-cycle-next-reminder();
+    callback tray-hide-main-window();
+    callback tray-close-and-trigger-notice();
+    callback tray-quick-inbox-accepted(string);
+    callback tray-reset();
 
     FocusScope {
         width: 100%;
@@ -272,6 +296,14 @@ export component SpikeWindow inherits Window {
                         selected: root.active-tab == 5;
                         clicked => {
                             root.active-tab = 5;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-8 トレイ");
+                        selected: root.active-tab == 6;
+                        clicked => {
+                            root.active-tab = 6;
                         }
                     }
                 }
@@ -428,6 +460,45 @@ export component SpikeWindow inherits Window {
                 }
                 reset-notices => {
                     root.reset-notices();
+                }
+            }
+
+            if root.active-tab == 6: Phase08TrayView {
+                vertical-stretch: 1;
+                close-behavior: root.tray-close-behavior;
+                tray-visible: root.tray-visible;
+                timer-running: root.tray-timer-running;
+                total-ticks: root.tray-total-ticks;
+                hidden-ticks: root.tray-hidden-ticks;
+                next-reminder-text: root.tray-next-reminder-text;
+                pending-message: root.tray-pending-message;
+                inbox-text: root.tray-inbox-text;
+                log-text: root.tray-log-text;
+                quick-inbox-text <=> root.tray-quick-inbox-text;
+                pending-focus-inbox <=> root.tray-pending-focus-inbox;
+                set-close-behavior(idx) => {
+                    root.tray-set-close-behavior(idx);
+                }
+                toggle-tray-visible => {
+                    root.tray-toggle-visible();
+                }
+                toggle-bg-timer => {
+                    root.tray-toggle-bg-timer();
+                }
+                cycle-next-reminder => {
+                    root.tray-cycle-next-reminder();
+                }
+                hide-main-window => {
+                    root.tray-hide-main-window();
+                }
+                close-and-trigger-notice => {
+                    root.tray-close-and-trigger-notice();
+                }
+                quick-inbox-accepted(text) => {
+                    root.tray-quick-inbox-accepted(text);
+                }
+                reset-tray => {
+                    root.tray-reset();
                 }
             }
         }

@@ -7,18 +7,20 @@
 
 ## いまの状態（1行）
 
-Phase 0-7a（2つ目の「知らせの窓」macOS 実機確認）完了。次は Phase 0-8（`SystemTrayIcon`）。
+Phase 0-8（`SystemTrayIcon` と閉鎖後の背景動作）完了・macOS 実機確認済み。次は Phase 0-8b（二重起動防止）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-8（`SystemTrayIcon` をトレイに出しメニューを付け、メインのウィンドウを閉じてもイベントループと `slint::Timer` が動き続けるか）を `spike/` に実装して確認する。
+ROADMAP Phase 0-8b（`fuda.lock` の `std::fs::File::try_lock` 排他ロック＋ネットワークを使わないローカル IPC で既存ウィンドウを手前に出す）を `spike/` に実装して macOS 実機で確認する。
 
 ## 最後にやったこと
 
-- `spike/fuda-spike` で Phase 0-7a（`always-on-top`・フォーカス非奪取・最小化中表示・`NSScreen::visibleFrame` 作業領域隅配置・26px×6件 60%上限スクロール＋［全部わかった］固定・メイン窓上部欄同期・`⌘+Shift+R`／明示フォーカス時キーボード操作）の macOS 実機動作を確認し、`docs/ROADMAP.md` を `0-7a`（完了）／`0-7b`（Windows 未確認）へ更新。
-- 起動順（`BackendSelector::select()` を `slint::fontique_012::shared_collection()` より先に実行）を修正し、`cargo fmt --all`・`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）・`cargo test --workspace`（全 27 件 PASS）・`cargo build --workspace` を確認。
+- `spike/fuda-spike` で Phase 0-8（`SystemTrayIcon` 表示・動的メニュー・メインウィンドウ閉鎖後のイベントループ／3秒 `slint::Timer`／知らせの窓継続動作・トレイからの「fuda を開く」「とりあえずに書く」「fuda を終わる」）の macOS 実機動作を確認し、`docs/ROADMAP.md` の `0-8` を完了にした。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo test --workspace`（全 32 件 PASS）、`cargo build --workspace` を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-29 Phase 0-8（`SystemTrayIcon` とイベントループ継続）: Slint 1.19.0 の `SystemTrayIcon` は非空の `icon` 設定＋`visible: true` で自動的に `SlintContext::keep_alive()` を保持するため、`ui.run()` の代わりに `ui.show()?` / `tray_ui.show()?` / `slint::run_event_loop()?` を呼ぶだけでメインウィンドウ閉鎖後もイベントループと `slint::Timer` が動き続ける設計を実装。また `FudaTrayIcon` 継承時の `clicked` は `ui/tray.slint` 内で `clicked => { root.open-app(); }` として転送し、トレイ非表示中にメイン窓を閉じた場合は終了漏れ防止のため `quit_event_loop()` するガードを採用。
 
 - 2026-11-29 Phase 0-7（`i-slint-backend-winit 1.19.0` / `winit 0.30.13` のフォーカス・配置設計）: Slint の `Window::show()` は内部で `winit_window.set_visible(true)`（macOS は無条件に `makeKeyAndOrderFront`、Windows は 2 回目以降 `SW_SHOW`）を呼ぶため、`with_active(false)` だけではフォーカス奪取を防げない。macOS では `WinitWindow` の `canBecomeKeyWindow`/`canBecomeMainWindow` を `show()` 実行中のみ一時抑止して `orderFrontRegardless()`＋`NSFloatingWindowLevel`＋`CanJoinAllSpaces | FullScreenAuxiliary` で前面表示し、Windows では `show()` 中のみ `WS_EX_NOACTIVATE` と `SetWindowPos(HWND_TOPMOST, ..., SWP_NOACTIVATE)` を使う方式をスパイク実装。また macOS の `set_outer_position` が現窓高さで Y 反転するため `set_size` を必ず先行させること、`global Theme` はトップレベル `Window` ごとに別インスタンスのため `SpikeWindow` と `NoticeWindow` 双方へ `font-base` を同期すること、および `slint::fontique_012::shared_collection()` がプラットフォームを暗黙初期化するため `BackendSelector::select()` はフォント登録より先に呼ぶ必要があることを確定。
 - 2026-11-29 依存追加（`spike/fuda-spike`）: `slint` に `unstable-winit-030`・`raw-window-handle-06` を有効化し、`raw-window-handle` 0.6.2（`MIT OR Apache-2.0 OR Zlib`）、`objc2` 0.6.5（`MIT`）、`objc2-app-kit` 0.3.2（`Zlib OR Apache-2.0 OR MIT`）、`objc2-foundation` 0.3.2（`MIT`）、`windows-sys` 0.61.2（`MIT OR Apache-2.0`）を直接依存に追加（いずれも既存 `Cargo.lock` 内の間接依存と同一で、作業領域取得・非アクティブ最前面表示制御に使用）。

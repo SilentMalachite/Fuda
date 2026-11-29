@@ -5,6 +5,7 @@ mod date_time_picker;
 mod fonts;
 mod notice;
 mod notice_platform;
+mod tray;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,7 +19,7 @@ mod ui {
 }
 
 use slint::{ComponentHandle, ModelRc, VecModel};
-use ui::{NoticeWindow, SpikeBoardCard, SpikeNoticeItem, SpikeWindow, Theme};
+use ui::{FudaTrayIcon, NoticeWindow, SpikeBoardCard, SpikeNoticeItem, SpikeWindow, Theme};
 
 const MAX_ADDED_CARDS: usize = 10;
 const MAX_EVENT_LOGS: usize = 12;
@@ -472,6 +473,54 @@ fn handle_notice_acknowledge_all(
     }
 }
 
+/// `TrayViewSnapshot` をメインウィンドウとトレイメニューへ同時に反映する
+fn sync_tray_all(main_ui: &SpikeWindow, tray_ui: &FudaTrayIcon, snapshot: &tray::TrayViewSnapshot) {
+    main_ui.set_tray_close_behavior(snapshot.close_behavior.to_index());
+    main_ui.set_tray_visible(snapshot.tray_visible);
+    main_ui.set_tray_timer_running(snapshot.timer_running);
+    main_ui.set_tray_total_ticks(snapshot.total_ticks);
+    main_ui.set_tray_hidden_ticks(snapshot.hidden_ticks);
+    main_ui.set_tray_next_reminder_text(snapshot.next_reminder_text.as_str().into());
+    main_ui.set_tray_pending_message(snapshot.pending_message.as_str().into());
+    main_ui.set_tray_inbox_text(snapshot.inbox_text.as_str().into());
+    main_ui.set_tray_log_text(snapshot.log_text.as_str().into());
+
+    tray_ui.set_next_reminder_text(snapshot.next_reminder_text.as_str().into());
+    tray_ui.set_status_summary(snapshot.status_summary_text.as_str().into());
+}
+
+/// Phase 0-7/0-8 の単発 5 秒後知らせテスト用タイマーを起動する
+fn start_delayed_notice_timer(
+    delayed_notice_timer: &Rc<RefCell<Option<slint::Timer>>>,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    let timer = slint::Timer::default();
+    let main_weak_t = main_weak.clone();
+    let notice_weak_t = notice_weak.clone();
+    let notice_state_t = Rc::clone(notice_state);
+    timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_secs(5),
+        move || {
+            let log = {
+                let mut st = notice_state_t.borrow_mut();
+                st.set_pending_timer_message("");
+                let (_item, log) = st.push_single_event();
+                log
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(notice_ui)) =
+                (main_weak_t.upgrade(), notice_weak_t.upgrade())
+            {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state_t);
+            }
+        },
+    );
+    *delayed_notice_timer.borrow_mut() = Some(timer);
+}
+
 fn main() -> anyhow::Result<()> {
     let version = sqlite_version()?;
     println!("SQLite version: {version}");
@@ -488,6 +537,8 @@ fn main() -> anyhow::Result<()> {
 
     let ui = SpikeWindow::new()?;
     let notice_ui = notice_platform::with_notice_window_creation(NoticeWindow::new)?;
+    let tray_ui = FudaTrayIcon::new()?;
+    tray_ui.set_tray_icon(tray::build_tray_icon_image());
     let state = Rc::new(RefCell::new(ImeSpikeState::default()));
 
     {
@@ -846,16 +897,42 @@ fn main() -> anyhow::Result<()> {
     let delayed_notice_timer: Rc<RefCell<Option<slint::Timer>>> = Rc::new(RefCell::new(None));
     let rescheduled_timers: Rc<RefCell<Vec<slint::Timer>>> = Rc::new(RefCell::new(Vec::new()));
 
+    // Phase 0-8: SystemTrayIcon と閉鎖後のイベントループ・slint::Timer 継続配線
+    let tray_state = Rc::new(RefCell::new(tray::TraySpikeState::new()));
+    let tray_bg_timer = Rc::new(slint::Timer::default());
+
     {
         let snapshot = notice_state.borrow().snapshot();
         sync_notice_diagnostics_to_main(&ui, &snapshot);
     }
+    {
+        let snapshot = tray_state.borrow().snapshot();
+        sync_tray_all(&ui, &tray_ui, &snapshot);
+    }
 
     {
+        let main_weak = ui.as_weak();
         let notice_weak = notice_ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
         ui.window().on_close_requested(move || {
-            if let Some(notice_window) = notice_weak.upgrade() {
-                let _ = notice_window.hide();
+            let (should_quit, log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let (should_quit, log) = st.on_main_window_close_requested();
+                (should_quit, log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+            if should_quit {
+                if let Some(notice_window) = notice_weak.upgrade() {
+                    let _ = notice_window.hide();
+                }
+                if let Some(tray_window) = tray_weak.upgrade() {
+                    let _ = tray_window.hide();
+                }
+                let _ = slint::quit_event_loop();
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -929,29 +1006,12 @@ fn main() -> anyhow::Result<()> {
                 }
             }
 
-            let timer = slint::Timer::default();
-            let main_weak_t = main_weak.clone();
-            let notice_weak_t = notice_weak.clone();
-            let notice_state_t = Rc::clone(&notice_state);
-            timer.start(
-                slint::TimerMode::SingleShot,
-                Duration::from_secs(5),
-                move || {
-                    let log = {
-                        let mut st = notice_state_t.borrow_mut();
-                        st.set_pending_timer_message("");
-                        let (_item, log) = st.push_single_event();
-                        log
-                    };
-                    println!("{log}");
-                    if let (Some(main_ui), Some(notice_ui)) =
-                        (main_weak_t.upgrade(), notice_weak_t.upgrade())
-                    {
-                        sync_notice_all(&main_ui, &notice_ui, &notice_state_t);
-                    }
-                },
+            start_delayed_notice_timer(
+                &delayed_notice_timer,
+                &main_weak,
+                &notice_weak,
+                &notice_state,
             );
-            *delayed_notice_timer.borrow_mut() = Some(timer);
         });
     }
 
@@ -1153,7 +1213,300 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    ui.run()?;
+    // Phase 0-8: 3秒ごとの背景 slint::Timer（メインウィンドウ閉鎖中も動作し続けるか確認）
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        tray_bg_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(3),
+            move || {
+                let main_visible = main_weak.upgrade().is_some_and(|w| w.window().is_visible());
+                let (log, snapshot) = {
+                    let mut st = tray_state.borrow_mut();
+                    let log = st.on_timer_tick(main_visible);
+                    (log, st.snapshot())
+                };
+                println!("{log}");
+                if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                    sync_tray_all(&main_ui, &tray_ui, &snapshot);
+                }
+            },
+        );
+    }
+
+    // トレイメニューとアイコンクリックの配線（アイコンクリックは tray.slint 側で open-app へ接続済み）
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        tray_ui.on_open_app(move || {
+            let (log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let log = st.on_tray_open_app();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                if let Err(err) = notice_platform::bring_main_window_to_front(main_ui.window()) {
+                    eprintln!("警告: メインウィンドウの表示に失敗しました: {err}");
+                }
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        tray_ui.on_quick_add_inbox(move || {
+            let (log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let log = st.on_tray_quick_add();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                if let Err(err) = notice_platform::bring_main_window_to_front(main_ui.window()) {
+                    eprintln!("警告: メインウィンドウの表示に失敗しました: {err}");
+                }
+                main_ui.set_active_tab(6);
+                main_ui.set_tray_pending_focus_inbox(true);
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        tray_ui.on_quit_app(move || {
+            let log = tray_state
+                .borrow_mut()
+                .record_log("[トレイ] 「fuda を終わる」でアプリを終了");
+            println!("{log}");
+            if let Some(notice_window) = notice_weak.upgrade() {
+                let _ = notice_window.hide();
+            }
+            if let Some(main_window) = main_weak.upgrade() {
+                let _ = main_window.hide();
+            }
+            if let Some(tray_icon) = tray_weak.upgrade() {
+                let _ = tray_icon.hide();
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    // Phase 0-8 タブ画面の操作配線
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        ui.on_tray_set_close_behavior(move |idx| {
+            let Some(behavior) = tray::CloseBehavior::from_index(idx) else {
+                return;
+            };
+            let (log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let log = st.set_close_behavior(behavior);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        ui.on_tray_toggle_visible(move || {
+            let (next_visible, log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let next_visible = !st.snapshot().tray_visible;
+                let log = st.set_tray_visible(next_visible);
+                (next_visible, log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                let res = if next_visible {
+                    tray_ui.show()
+                } else {
+                    tray_ui.hide()
+                };
+                if let Err(err) = res {
+                    eprintln!("警告: トレイ表示切替に失敗しました: {err}");
+                }
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        let tray_bg_timer = Rc::clone(&tray_bg_timer);
+        ui.on_tray_toggle_bg_timer(move || {
+            let (next_running, log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let next_running = !st.snapshot().timer_running;
+                let log = st.set_timer_running(next_running);
+                (next_running, log, st.snapshot())
+            };
+            println!("{log}");
+            if next_running {
+                tray_bg_timer.restart();
+            } else {
+                tray_bg_timer.stop();
+            }
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        ui.on_tray_cycle_next_reminder(move || {
+            let (log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let log = st.cycle_next_reminder();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        ui.on_tray_hide_main_window(move || {
+            let (ensured_tray_visible, log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let ensured = !st.snapshot().tray_visible;
+                if ensured {
+                    st.set_tray_visible(true);
+                }
+                st.set_pending_message(
+                    "メインウィンドウを閉じました。トレイメニュー「fuda を開く」から戻せます。",
+                );
+                let log =
+                    st.record_log("ボタン操作でメイン窓を閉じました（トレイと背景 Timer 継続中）");
+                (ensured, log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                if ensured_tray_visible {
+                    let _ = tray_ui.show();
+                }
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+                let _ = main_ui.hide();
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let tray_state = Rc::clone(&tray_state);
+        let delayed_notice_timer = Rc::clone(&delayed_notice_timer);
+        ui.on_tray_close_and_trigger_notice(move || {
+            let msg =
+                "メイン窓を閉じました。5秒後に知らせの窓が出ます（トレイから再表示できます）。";
+            let (ensured_tray_visible, log, tray_snap, notice_snap) = {
+                let mut n_st = notice_state.borrow_mut();
+                n_st.set_pending_timer_message(msg);
+                n_st.record_event_log(msg);
+
+                let mut t_st = tray_state.borrow_mut();
+                let ensured = !t_st.snapshot().tray_visible;
+                if ensured {
+                    t_st.set_tray_visible(true);
+                }
+                t_st.set_pending_message(msg);
+                let log = t_st.record_log(msg);
+                (ensured, log, t_st.snapshot(), n_st.snapshot())
+            };
+            println!("{log}");
+
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                if ensured_tray_visible {
+                    let _ = tray_ui.show();
+                }
+                sync_notice_diagnostics_to_main(&main_ui, &notice_snap);
+                sync_tray_all(&main_ui, &tray_ui, &tray_snap);
+                let _ = main_ui.hide();
+            }
+
+            start_delayed_notice_timer(
+                &delayed_notice_timer,
+                &main_weak,
+                &notice_weak,
+                &notice_state,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        ui.on_tray_quick_inbox_accepted(move |text| {
+            let (should_clear, log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let (should_clear, log) = st.add_quick_inbox_card(text.as_str());
+                (should_clear, log, st.snapshot())
+            };
+            println!("{log}");
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                if should_clear {
+                    main_ui.set_tray_quick_inbox_text("".into());
+                }
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let tray_state = Rc::clone(&tray_state);
+        let tray_bg_timer = Rc::clone(&tray_bg_timer);
+        ui.on_tray_reset(move || {
+            let (log, snapshot) = {
+                let mut st = tray_state.borrow_mut();
+                let log = st.reset();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            tray_bg_timer.restart();
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                let _ = tray_ui.show();
+                main_ui.set_tray_quick_inbox_text("".into());
+                sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    ui.show()?;
+    tray_ui.show()?;
+    slint::run_event_loop()?;
     Ok(())
 }
 

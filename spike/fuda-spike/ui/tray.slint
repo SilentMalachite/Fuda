@@ -1,0 +1,55 @@
+// Phase 0-8: トレイアイコン（SystemTrayIcon）とメニュー定義（SPEC §5.9）
+export component FudaTrayIcon inherits SystemTrayIcon {
+    in property <image> tray-icon;
+    in property <string> next-reminder-text: @tr("次の知らせ: 9:30 歯医者");
+    in property <string> status-summary: @tr("背景 Timer(動作中): 合計 0 回（閉鎖中 0 回）");
+
+    icon: root.tray-icon;
+    tooltip: @tr("fuda — {}", root.next-reminder-text);
+
+    callback open-app();
+    callback quick-add-inbox();
+    callback quit-app();
+
+    // Windows などの左クリックでトレイアイコンが押されたときも「fuda を開く」と同じ動作にする
+    clicked => {
+        root.open-app();
+    }
+
+    Menu {
+        MenuItem {
+            title: @tr("fuda を開く");
+            activated => {
+                root.open-app();
+            }
+        }
+
+        MenuItem {
+            title: @tr("とりあえずに書く");
+            activated => {
+                root.quick-add-inbox();
+            }
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            title: root.next-reminder-text;
+            enabled: false;
+        }
+
+        MenuItem {
+            title: root.status-summary;
+            enabled: false;
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            title: @tr("fuda を終わる（知らせは出なくなります）");
+            activated => {
+                root.quit-app();
+            }
+        }
+    }
+}

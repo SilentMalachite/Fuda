@@ -1,0 +1,382 @@
+// Phase 0-8 確認ビュー: SystemTrayIcon とメインウィンドウ閉鎖後のイベントループ・slint::Timer 継続検証
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// 操作・選択用の文字付きボタン（最小 44×44px・3px フォーカス枠・選択／主ボタンの明示表示）
+component TrayActionButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    in property <bool> selected: false;
+    in property <bool> primary: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+        background: root.primary ? Theme.accent : (root.selected ? Theme.select : ((root.enabled && touch.pressed) ? Theme.select : Theme.surface));
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        if root.selected && !root.primary: Rectangle {
+            x: Theme.space-2;
+            y: parent.height - Theme.focus-width - Theme.indicator-height - Theme.border-width;
+            width: parent.width - Theme.space-2 * 2;
+            height: Theme.indicator-height;
+            background: Theme.accent;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Phase08TrayView inherits Rectangle {
+    in property <int> close-behavior: 0;
+    in property <bool> tray-visible: true;
+    in property <bool> timer-running: true;
+    in property <int> total-ticks: 0;
+    in property <int> hidden-ticks: 0;
+    in property <string> next-reminder-text: "";
+    in property <string> pending-message: "";
+    in property <string> inbox-text: "";
+    in property <string> log-text: "";
+    in-out property <string> quick-inbox-text: "";
+    in-out property <bool> pending-focus-inbox: false;
+
+    callback set-close-behavior(int);
+    callback toggle-tray-visible();
+    callback toggle-bg-timer();
+    callback cycle-next-reminder();
+    callback hide-main-window();
+    callback close-and-trigger-notice();
+    callback quick-inbox-accepted(string);
+    callback reset-tray();
+
+    init => {
+        if (root.pending-focus-inbox) {
+            quick-inbox-input.focus();
+            root.pending-focus-inbox = false;
+        }
+    }
+
+    changed pending-focus-inbox => {
+        if (root.pending-focus-inbox) {
+            quick-inbox-input.focus();
+            root.pending-focus-inbox = false;
+        }
+    }
+
+    background: Theme.bg;
+
+    main-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: main-scroll.visible-width;
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // 1. 見出し・確認目的
+            VerticalLayout {
+                spacing: Theme.space-1;
+
+                Text {
+                    text: @tr("Phase 0-8: SystemTrayIcon と閉鎖後の背景動作");
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+
+                Text {
+                    text: @tr("トレイへのアイコン・メニュー表示と、メイン窓を閉じたあともイベントループおよび slint::Timer が動き続けることを確かめます。");
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            // 2. ウィンドウを閉じたときの動き方設定
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("1. ウィンドウを閉じたときの動き方（SPEC §5.12）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        TrayActionButton {
+                            label: @tr("うしろで動き続ける（既定）");
+                            selected: root.close-behavior == 0;
+                            clicked => {
+                                root.set-close-behavior(0);
+                            }
+                        }
+
+                        TrayActionButton {
+                            label: @tr("fuda を終わる");
+                            selected: root.close-behavior == 1;
+                            clicked => {
+                                root.set-close-behavior(1);
+                            }
+                        }
+
+                        TrayActionButton {
+                            label: root.tray-visible ? @tr("トレイに表示中（隠す）") : @tr("トレイ非表示（表示する）");
+                            selected: root.tray-visible;
+                            clicked => {
+                                root.toggle-tray-visible();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. テスト操作
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("2. 背景動作・トレイメニューのテスト操作");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        TrayActionButton {
+                            label: @tr("メイン窓を閉じてトレイで動き続ける");
+                            primary: true;
+                            clicked => {
+                                root.hide-main-window();
+                            }
+                        }
+
+                        TrayActionButton {
+                            label: @tr("メイン窓を閉じて5秒後に知らせを出す");
+                            clicked => {
+                                root.close-and-trigger-notice();
+                            }
+                        }
+
+                        TrayActionButton {
+                            label: @tr("次の知らせ表示を切り替える");
+                            clicked => {
+                                root.cycle-next-reminder();
+                            }
+                        }
+
+                        TrayActionButton {
+                            label: root.timer-running ? @tr("背景 Timer: 実行中（停止する）") : @tr("背景 Timer: 停止中（再開する）");
+                            selected: root.timer-running;
+                            clicked => {
+                                root.toggle-bg-timer();
+                            }
+                        }
+
+                        TrayActionButton {
+                            label: @tr("リセット");
+                            clicked => {
+                                root.reset-tray();
+                            }
+                        }
+                    }
+
+                    if root.pending-message != "": Text {
+                        text: root.pending-message;
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 4. トレイメニュー「とりあえずに書く」からの入力確認欄
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("3. トレイの「とりあえずに書く」確認欄（Enter で追加）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    quick-inbox-input := LineEdit {
+                        min-height: Theme.touch-min;
+                        font-size: Theme.font-base;
+                        text <=> root.quick-inbox-text;
+                        placeholder-text: @tr("思いついたことを書く（トレイの「とりあえずに書く」からここへフォーカス）");
+                        accessible-label: @tr("とりあえずに書く入力欄");
+                        accepted(text) => {
+                            root.quick-inbox-accepted(text);
+                        }
+                    }
+
+                    Text {
+                        text: root.inbox-text != "" ? root.inbox-text : @tr("追加されたカードはまだありません。");
+                        font-size: Theme.font-small;
+                        color: root.inbox-text != "" ? Theme.text : Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 5. 背景 Timer 観測結果
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("4. 背景 slint::Timer（3秒ごと）の観測結果");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("合計実行回数: {} 回 ／ メイン窓を閉じていた間の実行回数: {} 回", root.total-ticks, root.hidden-ticks);
+                        font-size: Theme.font-small;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("トレイメニューの「次の知らせ」表示: {}", root.next-reminder-text);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 6. 操作・タイマーログ
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+                min-height: Theme.log-box-min-height;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("操作・背景 Timer ログ（新しい順）");
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.text-muted;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.log-text != "" ? root.log-text : @tr("まだ操作ログはありません。");
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+        }
+    }
+}
