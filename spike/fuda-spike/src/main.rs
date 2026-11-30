@@ -8,6 +8,7 @@ mod notice;
 mod notice_platform;
 mod os_notify;
 mod single_instance;
+mod sleep_timer;
 mod tray;
 
 use std::cell::RefCell;
@@ -541,6 +542,64 @@ fn sync_login_item_view(ui: &SpikeWindow, snapshot: &login_item::LoginItemViewSn
     ui.set_login_item_log_text(snapshot.log_text.as_str().into());
 }
 
+/// `SleepTimerViewSnapshot` の状態・計測値・ログをメインウィンドウへ反映する
+fn sync_sleep_timer_view(ui: &SpikeWindow, snapshot: &sleep_timer::SleepTimerViewSnapshot) {
+    ui.set_sleep_timer_running(snapshot.running);
+    ui.set_sleep_interval_index(snapshot.interval.to_index());
+    ui.set_sleep_threshold_index(snapshot.threshold_mode.to_index());
+    ui.set_sleep_immediate_check_on_wake(snapshot.immediate_check_on_wake);
+    ui.set_sleep_supports_os_wake_notification(snapshot.supports_os_wake_notification);
+    ui.set_sleep_os_wake_observer_summary(snapshot.os_wake_observer_summary.as_str().into());
+    ui.set_sleep_tick_count(snapshot.tick_count);
+    ui.set_sleep_detected_count(snapshot.sleep_detected_count);
+    ui.set_sleep_burst_count(snapshot.burst_count);
+    ui.set_sleep_os_sleep_event_count(snapshot.os_sleep_event_count);
+    ui.set_sleep_os_wake_event_count(snapshot.os_wake_event_count);
+    ui.set_sleep_missed_notice_count(snapshot.missed_notice_count);
+    ui.set_sleep_normal_notice_count(snapshot.normal_notice_count);
+    ui.set_sleep_last_tick_metrics_text(snapshot.last_tick_metrics_text.as_str().into());
+    ui.set_sleep_wake_delay_summary_text(snapshot.wake_delay_summary_text.as_str().into());
+    ui.set_sleep_scheduled_reminders_text(snapshot.scheduled_reminders_text.as_str().into());
+    ui.set_sleep_pending_message(snapshot.pending_message.as_str().into());
+    ui.set_sleep_log_text(snapshot.log_text.as_str().into());
+}
+
+/// Phase 0-11 で発火した仮想知らせを既存の `NoticeWindow` とメイン窓上部欄へ表示する
+fn apply_sleep_check_outcome(
+    outcome: &sleep_timer::SleepCheckOutcome,
+    sleep_snapshot: &sleep_timer::SleepTimerViewSnapshot,
+    main_weak: &slint::Weak<SpikeWindow>,
+    notice_weak: &slint::Weak<NoticeWindow>,
+    notice_state: &Rc<RefCell<notice::NoticeSpikeState>>,
+) {
+    println!("{}", outcome.tick_log);
+    if !outcome.triggered_notices.is_empty() {
+        let mut logs = Vec::with_capacity(outcome.triggered_notices.len());
+        {
+            let mut n_st = notice_state.borrow_mut();
+            for item in &outcome.triggered_notices {
+                let (_notice_item, log) = n_st.push_custom_notice(
+                    item.header_text.as_str(),
+                    item.title.as_str(),
+                    item.detail_text.as_str(),
+                    false,
+                    item.is_missed,
+                );
+                logs.push(log);
+            }
+        }
+        for log in logs {
+            println!("{log}");
+        }
+        if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+            sync_notice_all(&main_ui, &notice_ui, notice_state);
+        }
+    }
+    if let Some(main_ui) = main_weak.upgrade() {
+        sync_sleep_timer_view(&main_ui, sleep_snapshot);
+    }
+}
+
 /// ワーカースレッドでログイン項目操作を実行し、完了後にイベントループへ結果を戻す
 fn dispatch_login_item_async(
     main_weak: slint::Weak<SpikeWindow>,
@@ -710,9 +769,12 @@ fn start_delayed_notice_timer(
 }
 
 fn main() -> anyhow::Result<()> {
-    // Phase 0-10 実機検証モードは既存アプリ起動中にも独立実行できるよう排他ロック取得前に処理する
+    // Phase 0-10 / 0-11 実機検証モードは既存アプリ起動中にも独立実行できるよう排他ロック取得前に処理する
     if std::env::args().any(|arg| arg == "--check-login-item") {
         return login_item::run_cli_verification();
+    }
+    if std::env::args().any(|arg| arg == "--check-sleep-timer") {
+        return sleep_timer::run_cli_verification();
     }
 
     // DB や UI を開く前に必ず `fuda.lock` を取得し、二重起動時は既存ウィンドウを手前に出して終了する（SPEC §9.5）
@@ -2305,6 +2367,192 @@ fn main() -> anyhow::Result<()> {
                 env,
                 login_item::LoginItemOperation::Refresh,
             );
+        });
+    }
+
+    // Phase 0-11: スリープ復帰時の slint::Timer 挙動と OS スリープ復帰通知の配線
+    let main_weak_for_wake = ui.as_weak();
+    let (_sleep_wake_observer, wake_observer_summary) =
+        sleep_timer::OsSleepWakeObserver::install(move |kind| {
+            let weak = main_weak_for_wake.clone();
+            let code = kind.to_code();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(main_ui) = weak.upgrade() {
+                    main_ui.invoke_sleep_external_event(code);
+                }
+            });
+        });
+    let sleep_timer_state = Rc::new(RefCell::new(sleep_timer::SleepTimerSpikeState::new(
+        wake_observer_summary,
+    )));
+    let sleep_probe_timer = Rc::new(slint::Timer::default());
+    {
+        let snapshot = sleep_timer_state.borrow().snapshot();
+        println!(
+            "スリープ復帰計測: {} ／ 周期={}",
+            snapshot.os_wake_observer_summary,
+            snapshot.interval.label()
+        );
+        sync_sleep_timer_view(&ui, &snapshot);
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        let initial_duration = sleep_timer_state.borrow().snapshot().interval.duration();
+        sleep_probe_timer.start(slint::TimerMode::Repeated, initial_duration, move || {
+            let (outcome, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let outcome = st.on_timer_tick();
+                (outcome, st.snapshot())
+            };
+            apply_sleep_check_outcome(&outcome, &snapshot, &main_weak, &notice_weak, &notice_state);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        ui.on_sleep_external_event(move |code| {
+            let Some(kind) = sleep_timer::WakeNotificationKind::from_code(code) else {
+                return;
+            };
+            let (outcome, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let outcome = st.on_os_wake_event(kind);
+                (outcome, st.snapshot())
+            };
+            apply_sleep_check_outcome(&outcome, &snapshot, &main_weak, &notice_weak, &notice_state);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        let sleep_probe_timer = Rc::clone(&sleep_probe_timer);
+        ui.on_sleep_set_interval(move |idx| {
+            let Some(interval) = sleep_timer::SleepTimerInterval::from_index(idx) else {
+                return;
+            };
+            let (log, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let log = st.set_interval(interval);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            sleep_probe_timer.set_interval(interval.duration());
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_sleep_timer_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        ui.on_sleep_set_threshold(move |idx| {
+            let Some(mode) = sleep_timer::SleepThresholdMode::from_index(idx) else {
+                return;
+            };
+            let (log, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let log = st.set_threshold_mode(mode);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_sleep_timer_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        let sleep_probe_timer = Rc::clone(&sleep_probe_timer);
+        ui.on_sleep_toggle_running(move || {
+            let (next_running, log, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let next_running = !st.snapshot().running;
+                let log = st.set_running(next_running);
+                (next_running, log, st.snapshot())
+            };
+            println!("{log}");
+            if next_running {
+                sleep_probe_timer.restart();
+            } else {
+                sleep_probe_timer.stop();
+            }
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_sleep_timer_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        ui.on_sleep_toggle_immediate_wake(move || {
+            let (log, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let (_enabled, log) = st.toggle_immediate_check_on_wake();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_sleep_timer_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        ui.on_sleep_schedule_test_reminder(move || {
+            let (log, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let log = st.schedule_test_reminder_in(30);
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_sleep_timer_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        ui.on_sleep_simulate_sleep(move || {
+            let (outcome, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let outcome = st.simulate_sleep_recovery(180);
+                (outcome, st.snapshot())
+            };
+            apply_sleep_check_outcome(&outcome, &snapshot, &main_weak, &notice_weak, &notice_state);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        ui.on_sleep_reset(move || {
+            let (log, snapshot) = {
+                let mut st = sleep_timer_state.borrow_mut();
+                let log = st.reset();
+                (log, st.snapshot())
+            };
+            println!("{log}");
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_sleep_timer_view(&main_ui, &snapshot);
+            }
         });
     }
 

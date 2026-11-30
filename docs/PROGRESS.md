@@ -7,20 +7,23 @@
 
 ## いまの状態（1行）
 
-Phase 0-10（パソコンの起動時に動かす: `auto-launch` 不採用 → macOS `SMAppService` / `LaunchAgent`・Windows `HKCU\...\Run` 直接実装）完了・macOS 実機確認済み。次は Phase 0-11（スリープ復帰時の `slint::Timer` 挙動確認）。
+Phase 0-11（スリープ復帰時の `slint::Timer` 挙動確認: `i-slint-core` 実装解析・`NSWorkspace` 通知連携・壁時計 `last_checked_at` 判定）完了・macOS 実機確認済み。次は Phase 0-12（SQLite: PRAGMA・`user_version` マイグレーション・`VACUUM INTO`・SPEC §8.3 スキーマ確認）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-11（パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか）を `spike/` で調査・実装する。
+ROADMAP Phase 0-12（SQLite: 接続、PRAGMA、`user_version` でのマイグレーション、`VACUUM INTO` でのバックアップ、SPEC §8.3 のスキーマがそのまま通るか）を `spike/` で調査・実装する。
 
 ## 最後にやったこと
 
-- `auto-launch 0.6.0` を試行し、`cargo metadata` で非 Windows 推移的依存 `dirs 6.0.0` → `dirs-sys 0.5.0` → `option-ext 0.2.0`（`MPL-2.0`）の新規混入と Windows パス未クォート等の課題を確認して不採用を決定。
-- `spike/fuda-spike/src/login_item.rs` と `spike/fuda-spike/ui/phase10_login_item.slint` を新規作成し、`objc2-service-management 0.3.2`（`SMAppService`）、標準ライブラリ（macOS `LaunchAgent` plist / Linux XDG Autostart）、`windows-sys` `Win32_System_Registry`（Windows `HKCU\...\Run` クォート付き＋`StartupApproved\Run`）を実装。
-- macOS 27.2.1 実機で `--check-login-item` による未バンドル／アドホック署名済み `.app` バンドル両方の検証および `.app` GUI での目視・操作確認を実施し、`LaunchAgent` の両環境動作と `.app` バンドルでの `SMAppService.mainAppService()`（`register` 442ms → `Enabled` / `unregister` 374ms → `NotRegistered`、未バンドル時は `NotFound` で安全に拒否）、および `~/Library/LaunchAgents/` のクリーンアップ完了を確認。`docs/ROADMAP.md` の `0-10（macOS）` を `[x]` へ更新。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo build --workspace`、`cargo test --workspace`（全 51 件 PASS）を確認。
+- `i-slint-core 1.19.0`（`timers.rs`）・`i-slint-backend-winit 1.19.0`・`winit 0.30.13` のタイマー・時計実装を調査し、期限切れ `TimerMode::Repeated` は 1 回のみ実行＋`self.now() + duration` 再設定で連打しないこと、`std::time::Instant` が macOS 等でスリープ中停止するため復帰後は残り周期分だけ遅延し得ることを確認。
+- `spike/fuda-spike/src/sleep_timer.rs` と `spike/fuda-spike/ui/phase11_sleep_timer.slint` を新規作成し、壁時計経過 vs `Instant` 経過の乖離計測・連打検知・SPEC §8.8 準拠の `last_checked_at` 判定（24 時間打ち切り）・macOS `NSWorkspaceWillSleepNotification` / `NSWorkspaceDidWakeNotification` 観測・模擬スリープ再現・`NoticeWindow` 連携を実装して `main.slint` / `main.rs` / `notice.rs` へ接続。
+- macOS 実機での GUI 起動・スリープ復帰確認および `--check-sleep-timer` 自己診断を完了し、`docs/ROADMAP.md` の `0-11（macOS）` を `[x]` へ更新。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo test --workspace`（全 57 件 PASS）を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-11（スリープ復帰時の `slint::Timer` 設計と壁時計 `last_checked_at`＋`NSWorkspaceDidWakeNotification` 併用方針）: `i-slint-core 1.19.0` の `TimerList::activate_expired` は期限切れの繰り返しタイマーを 1 回だけコールバック実行し次回期限を `self.now() + duration` で再計算するため、スリープ中の未発火分が復帰時にまとめて連打されない。一方 `Platform::duration_since_start()` は `std::time::Instant::now()` に依存し、macOS（`CLOCK_UPTIME_RAW`）や Linux（`CLOCK_MONOTONIC`）ではスリープ中に時計が停止して復帰後のタイマー発火が残り周期分だけ遅れる。そのため Phase 4 本番の `notifier.rs` でも SPEC §8.8 どおり壁時計の `last_checked_at` 差分（2分超）でスリープ復帰と「閉じているあいだの知らせ（過去24時間まで）」を判定し、必要に応じて macOS の `NSWorkspaceDidWakeNotification` で復帰直後の即時確認を行える構成とする。
+- 2026-11-30 依存フィーチャー追加（`spike/fuda-spike`）: 既存依存 `objc2-app-kit` に `NSWorkspace`、既存依存 `objc2-foundation` に `NSNotification`・`NSOperation`・`block2` のフィーチャーのみを追加（新規クレート・新規ライセンス追加なし）。
 
 - 2026-11-30 Phase 0-10（起動時自動起動の方式確定・`auto-launch` 不採用）: `auto-launch 0.6.0`（`MIT`）は非 Windows 依存の `dirs` → `dirs-sys` → `option-ext 0.2.0`（`MPL-2.0`）が `CLAUDE.md` / SPEC §11.2 の許可ライセンス外であり、さらに Windows `Run` 値の未クォート・macOS `SMAppService` の `RequiresApproval` 判定不可・XML エスケープ欠落の課題があるため不採用とした。代わりに macOS（13+）の配布版（`.app` バンドル＋コード署名）は Apple 公式 `SMAppService.mainAppService()`（`objc2-service-management 0.3.2`）を主方式とし、開発時等の未バンドルフォールバックや診断用に `LaunchAgent` plist（XML エスケープ＋`AssociatedBundleIdentifiers` 付き）を用意する。Windows は既存の `windows-sys`（`Win32_System_Registry`）で `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`（実行パスを必ず `"..."` でクォート）と `Explorer\StartupApproved\Run` を直接操作し、Linux は標準ライブラリのみで `$XDG_CONFIG_HOME/autostart/*.desktop` を扱う構成とする。
 - 2026-11-30 依存追加（`spike/fuda-spike`）: macOS 向けに `objc2-service-management` 0.3.2（`Zlib OR Apache-2.0 OR MIT`、推移的に追加された `objc2-security` 0.3.2 も `Zlib OR Apache-2.0 OR MIT`）を追加し、Windows 向け既存 `windows-sys` 0.61.2 に `Win32_System_Registry` feature を追加した（`auto-launch`・`option-ext` 等の `MPL-2.0` 依存は追加しない）。
@@ -80,6 +83,7 @@ ROADMAP Phase 0-11（パソコンを眠らせて起こしたとき、`slint::Tim
 ## わかっている問題
 
 - エージェントのサンドボックス内で通常の `/Users/hiro/.cargo/bin/cargo` を実行すると、`~/.cargo/bin/rustup-init` の削除試行エラー（`Operation not permitted`）や、間接依存 `convert_case 0.10.0` に同梱された `rust-toolchain.toml`（`channel = "1.83.0"`）への `rustup` 同期エラーが発生する。回避策としてツールチェーン直下（`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`）を `PATH` の先頭に置いて実行している。
+- `0-11`（Windows での実機スリープ復帰挙動確認）は未確認。
 - `0-10`（Windows での `HKCU\...\Run`・`StartupApproved\Run` 実機確認）は未確認。
 - `0-9`（Windows での `notify-rust` 無音トースト・AppUserModelID 登録確認）は未確認。
 - `0-8b`（Windows での二重起動防止・Named Pipe ローカル IPC 確認）は未確認。

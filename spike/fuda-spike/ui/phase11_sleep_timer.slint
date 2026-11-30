@@ -1,0 +1,409 @@
+// Phase 0-11 確認ビュー: スリープ復帰時の slint::Timer 挙動確認
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// 操作用の文字付きボタン（最小 44×44px・3px フォーカス枠・主ボタン明示表示）
+component SleepTimerActionButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    in property <bool> primary: false;
+    in property <bool> selected: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+        background: root.primary ? Theme.accent : (root.selected ? Theme.select : ((root.enabled && touch.pressed) ? Theme.select : Theme.surface));
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Phase11SleepTimerView inherits Rectangle {
+    in property <bool> timer-running: true;
+    in property <int> interval-index: 0;
+    in property <int> threshold-index: 0;
+    in property <bool> immediate-check-on-wake: false;
+    in property <bool> supports-os-wake-notification: false;
+    in property <string> os-wake-observer-summary: "";
+    in property <int> tick-count: 0;
+    in property <int> sleep-detected-count: 0;
+    in property <int> burst-count: 0;
+    in property <int> os-sleep-event-count: 0;
+    in property <int> os-wake-event-count: 0;
+    in property <int> missed-notice-count: 0;
+    in property <int> normal-notice-count: 0;
+    in property <string> last-tick-metrics-text: "";
+    in property <string> wake-delay-summary-text: "";
+    in property <string> scheduled-reminders-text: "";
+    in property <string> pending-message: "";
+    in property <string> log-text: "";
+
+    callback set-interval(int);
+    callback set-threshold(int);
+    callback toggle-running();
+    callback toggle-immediate-wake();
+    callback schedule-test-reminder();
+    callback simulate-sleep();
+    callback reset-sleep-timer();
+
+    background: Theme.bg;
+
+    main-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: main-scroll.visible-width;
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // 1. 見出し・確認目的
+            VerticalLayout {
+                spacing: Theme.space-1;
+
+                Text {
+                    text: @tr("Phase 0-11: スリープ復帰時の slint::Timer 挙動");
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+
+                Text {
+                    text: @tr("パソコンを眠らせて起こしたとき、slint::Timer が遅れて 1 回だけ来るか・まとめて連打されるかを実測し、壁時計の差分（SPEC §8.8）と OS 復帰通知の連動を確かめます。");
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            // 2. 計測状態と判定結果
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("1. 計測状態と判定結果");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.timer-running ? @tr("確認用 slint::Timer: 動作中") : @tr("確認用 slint::Timer: 一時停止中");
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("OS 復帰通知: {}", root.os-wake-observer-summary);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("発火回数: {} 回 ／ スリープ復帰検知: {} 回 ／ 短間隔連打疑い: {} 回", root.tick-count, root.sleep-detected-count, root.burst-count);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("OS 通知回数: スリープ {} 回・復帰 {} 回 ／ 知らせ発火: 通常 {} 件・閉じているあいだ {} 件", root.os-sleep-event-count, root.os-wake-event-count, root.normal-notice-count, root.missed-notice-count);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.last-tick-metrics-text;
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.wake-delay-summary-text;
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.scheduled-reminders-text;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 3. 確認操作
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("2. 確認操作");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    // 周期切り替え
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        SleepTimerActionButton {
+                            label: @tr("周期: 5秒（確認用）");
+                            accessible-name: @tr("確認用タイマーの周期を5秒にする");
+                            selected: root.interval-index == 0;
+                            clicked => {
+                                root.set-interval(0);
+                            }
+                        }
+
+                        SleepTimerActionButton {
+                            label: @tr("周期: 10秒");
+                            accessible-name: @tr("確認用タイマーの周期を10秒にする");
+                            selected: root.interval-index == 1;
+                            clicked => {
+                                root.set-interval(1);
+                            }
+                        }
+
+                        SleepTimerActionButton {
+                            label: @tr("周期: 30秒（本番と同じ）");
+                            accessible-name: @tr("確認用タイマーの周期を本番と同じ30秒にする");
+                            selected: root.interval-index == 2;
+                            clicked => {
+                                root.set-interval(2);
+                            }
+                        }
+                    }
+
+                    // しきい値切り替え
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        SleepTimerActionButton {
+                            label: @tr("スリープ判定: 15秒（短時間確認用）");
+                            accessible-name: @tr("スリープ判定のしきい値を15秒にする");
+                            selected: root.threshold-index == 0;
+                            clicked => {
+                                root.set-threshold(0);
+                            }
+                        }
+
+                        SleepTimerActionButton {
+                            label: @tr("スリープ判定: 2分（SPEC §8.8 本番基準）");
+                            accessible-name: @tr("スリープ判定のしきい値をSPEC 8.8の2分にする");
+                            selected: root.threshold-index == 1;
+                            clicked => {
+                                root.set-threshold(1);
+                            }
+                        }
+                    }
+
+                    // 実行操作
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        SleepTimerActionButton {
+                            label: @tr("確認用の知らせを予約（30秒後）");
+                            accessible-name: @tr("30秒後に鳴る確認用の仮想知らせを予約する");
+                            primary: true;
+                            clicked => {
+                                root.schedule-test-reminder();
+                            }
+                        }
+
+                        SleepTimerActionButton {
+                            label: root.timer-running ? @tr("タイマーを一時停止") : @tr("タイマーを再開");
+                            accessible-name: root.timer-running ? @tr("確認用タイマーを一時停止する") : @tr("確認用タイマーを再開する");
+                            clicked => {
+                                root.toggle-running();
+                            }
+                        }
+
+                        if root.supports-os-wake-notification: SleepTimerActionButton {
+                            label: root.immediate-check-on-wake ? @tr("OS復帰時の即時チェック: オン") : @tr("OS復帰時の即時チェック: オフ");
+                            accessible-name: @tr("OSのスリープ復帰通知を受けた瞬間に即時チェックする設定を切り替える");
+                            selected: root.immediate-check-on-wake;
+                            clicked => {
+                                root.toggle-immediate-wake();
+                            }
+                        }
+
+                        SleepTimerActionButton {
+                            label: @tr("模擬スリープ（3分）を試す");
+                            accessible-name: @tr("実機スリープなしで3分スリープ後の復帰判定と知らせ表示を試す");
+                            clicked => {
+                                root.simulate-sleep();
+                            }
+                        }
+
+                        SleepTimerActionButton {
+                            label: @tr("状態を初期化する");
+                            accessible-name: @tr("Phase 0-11 の計測状態とログを初期化する");
+                            clicked => {
+                                root.reset-sleep-timer();
+                            }
+                        }
+                    }
+
+                    if root.pending-message != "": Text {
+                        text: root.pending-message;
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 4. 実機スリープの確認手順
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("3. 実機スリープの確認手順");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("1. ［確認用の知らせを予約（30秒後）］を押す（判定は「15秒」のまま）。\n2. すぐにパソコンをスリープさせ、40秒以上待ってから起こす。\n3. 復帰後に連打が 0 回のまま 1 回だけ発火し、遅延秒数と「閉じているあいだの知らせ」が出ることを確かめる。");
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 5. 観測ログ
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("4. 観測ログ（最新14件）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.log-text != "" ? root.log-text : @tr("（まだログはありません）");
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -13,6 +13,7 @@ import { Phase08TrayView } from "phase08_tray.slint";
 import { Phase08bSingleInstanceView } from "phase08b_single_instance.slint";
 import { Phase09OsNotifyView } from "phase09_os_notify.slint";
 import { Phase10LoginItemView } from "phase10_login_item.slint";
+import { Phase11SleepTimerView } from "phase11_sleep_timer.slint";
 
 export { Theme, NoticeWindow, SpikeNoticeItem, FudaTrayIcon }
 
@@ -83,7 +84,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-10: パソコンの起動時に動かす)");
+    title: @tr("fuda 技術確認 (Phase 0-11: スリープ復帰時の slint::Timer)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -92,8 +93,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動、8: 0-9 パソコンの通知、9: 0-10 起動時に動かす（初期表示）
-    in-out property <int> active-tab: 9;
+    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動、8: 0-9 パソコンの通知、9: 0-10 起動時に動かす、10: 0-11 スリープ復帰（初期表示）
+    in-out property <int> active-tab: 10;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -268,6 +269,36 @@ export component SpikeWindow inherits Window {
     // status-kind: 0=Disabled, 1=Enabled, 2=RequiresApproval, 3=NotFound, 4=Unknown
     callback login-item-external-result(bool, int, int, int, string, string, string);
 
+    // Phase 0-11 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <bool> sleep-timer-running: true;
+    in property <int> sleep-interval-index: 0;
+    in property <int> sleep-threshold-index: 0;
+    in property <bool> sleep-immediate-check-on-wake: false;
+    in property <bool> sleep-supports-os-wake-notification: false;
+    in property <string> sleep-os-wake-observer-summary: "";
+    in property <int> sleep-tick-count: 0;
+    in property <int> sleep-detected-count: 0;
+    in property <int> sleep-burst-count: 0;
+    in property <int> sleep-os-sleep-event-count: 0;
+    in property <int> sleep-os-wake-event-count: 0;
+    in property <int> sleep-missed-notice-count: 0;
+    in property <int> sleep-normal-notice-count: 0;
+    in property <string> sleep-last-tick-metrics-text: "";
+    in property <string> sleep-wake-delay-summary-text: "";
+    in property <string> sleep-scheduled-reminders-text: "";
+    in property <string> sleep-pending-message: "";
+    in property <string> sleep-log-text: "";
+
+    callback sleep-set-interval(int);
+    callback sleep-set-threshold(int);
+    callback sleep-toggle-running();
+    callback sleep-toggle-immediate-wake();
+    callback sleep-schedule-test-reminder();
+    callback sleep-simulate-sleep();
+    callback sleep-reset();
+    // OS スリープ・復帰通知をメインスレッドへ戻す中継コールバック（0=WillSleep, 1=DidWake）
+    callback sleep-external-event(int);
+
     FocusScope {
         width: 100%;
         height: 100%;
@@ -400,6 +431,14 @@ export component SpikeWindow inherits Window {
                         selected: root.active-tab == 9;
                         clicked => {
                             root.active-tab = 9;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-11 スリープ復帰");
+                        selected: root.active-tab == 10;
+                        clicked => {
+                            root.active-tab = 10;
                         }
                     }
                 }
@@ -689,6 +728,49 @@ export component SpikeWindow inherits Window {
                 }
                 reset-login-item => {
                     root.login-item-reset();
+                }
+            }
+
+            if root.active-tab == 10: Phase11SleepTimerView {
+                vertical-stretch: 1;
+                timer-running: root.sleep-timer-running;
+                interval-index: root.sleep-interval-index;
+                threshold-index: root.sleep-threshold-index;
+                immediate-check-on-wake: root.sleep-immediate-check-on-wake;
+                supports-os-wake-notification: root.sleep-supports-os-wake-notification;
+                os-wake-observer-summary: root.sleep-os-wake-observer-summary;
+                tick-count: root.sleep-tick-count;
+                sleep-detected-count: root.sleep-detected-count;
+                burst-count: root.sleep-burst-count;
+                os-sleep-event-count: root.sleep-os-sleep-event-count;
+                os-wake-event-count: root.sleep-os-wake-event-count;
+                missed-notice-count: root.sleep-missed-notice-count;
+                normal-notice-count: root.sleep-normal-notice-count;
+                last-tick-metrics-text: root.sleep-last-tick-metrics-text;
+                wake-delay-summary-text: root.sleep-wake-delay-summary-text;
+                scheduled-reminders-text: root.sleep-scheduled-reminders-text;
+                pending-message: root.sleep-pending-message;
+                log-text: root.sleep-log-text;
+                set-interval(idx) => {
+                    root.sleep-set-interval(idx);
+                }
+                set-threshold(idx) => {
+                    root.sleep-set-threshold(idx);
+                }
+                toggle-running => {
+                    root.sleep-toggle-running();
+                }
+                toggle-immediate-wake => {
+                    root.sleep-toggle-immediate-wake();
+                }
+                schedule-test-reminder => {
+                    root.sleep-schedule-test-reminder();
+                }
+                simulate-sleep => {
+                    root.sleep-simulate-sleep();
+                }
+                reset-sleep-timer => {
+                    root.sleep-reset();
                 }
             }
         }

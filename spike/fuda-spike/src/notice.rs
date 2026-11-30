@@ -318,6 +318,34 @@ impl NoticeSpikeState {
         (item, log)
     }
 
+    /// 外部指定の内容（Phase 0-11 のスリープ復帰知らせなど）を先頭に 1 件追加する
+    pub fn push_custom_notice(
+        &mut self,
+        header_text: impl Into<String>,
+        title: impl Into<String>,
+        detail_text: impl Into<String>,
+        is_task: bool,
+        is_missed: bool,
+    ) -> (NoticeItem, String) {
+        let id = self.alloc_id();
+        let item = NoticeItem {
+            id,
+            header_text: header_text.into(),
+            title: title.into(),
+            detail_text: detail_text.into(),
+            is_task,
+            is_missed,
+        };
+        self.items.insert(0, item.clone());
+        let kind_label = if is_missed {
+            "閉じているあいだの知らせ"
+        } else {
+            "知らせ"
+        };
+        let log = self.push_log(|seq| format!("#{seq} {kind_label}を追加: 「{}」", item.title));
+        (item, log)
+    }
+
     /// スクロールと 60% 高さ上限を確認するための 6 件バッチを追加する
     pub fn push_batch_six(&mut self) -> String {
         let presets = [

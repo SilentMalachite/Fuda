@@ -41,7 +41,8 @@
 - [ ] 0-9（Windows）パソコンの通知（`notify-rust` / `tauri-winrt-notification`）が Windows で無音表示されるか、独自 AppUserModelID のスタートメニュー `.lnk` 登録が必要かを Windows 実機で確認する。
 - [x] 0-10（macOS）パソコンの起動時に動かす（候補 `auto-launch` 0.6.0 は推移的依存 `dirs-sys` -> `option-ext` が `MPL-2.0` でライセンス基準外かつ Windows パス未クォート等の課題があるため不採用とし、`objc2-service-management 0.3.2` による `SMAppService`［`.app` バンドル＋アドホック署名で `register`/`status`/`unregister` 実機確認済み］と標準ライブラリによる `LaunchAgent` plist［未バンドル・`.app` 両方で生成・再照会・削除を `--check-login-item` および `.app` GUI で実機確認済み］を実装）。
 - [ ] 0-10（Windows）パソコンの起動時に動かす（`windows-sys` `Win32_System_Registry` で `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`［パス二重引用符付き］と `StartupApproved\Run` を直接読み書きする実装を準備済み。Windows 実機確認待ち）。
-- [ ] 0-11 パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか（遅れて1回来るか、まとめて来るか）。
+- [x] 0-11（macOS）パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか（macOS 実機確認済み。`i-slint-core 1.19.0` の `TimerList` は期限切れ繰り返しタイマーを 1 回のみ発火し `now + duration` で再登録するため連打せず、壁時計 `last_checked_at` 差分判定・24 時間打ち切り・`NSWorkspaceDidWakeNotification` 連携・`NoticeWindow` 表示が正常動作することを確認）。
+- [ ] 0-11（Windows）同じスリープ復帰時の `slint::Timer` 挙動（連打有無・`Instant` 経過・壁時計判定）の確認を Windows 実機で行う。
 
 ### データと道具
 - [ ] 0-12 SQLite: 接続、PRAGMA、`user_version` でのマイグレーション、`VACUUM INTO` でのバックアップ。SPEC §8.3 のスキーマがそのまま通るか。
