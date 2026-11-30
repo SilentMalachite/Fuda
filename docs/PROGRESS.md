@@ -15,16 +15,15 @@ ROADMAP Phase 0-14（Slint の MCP サーバーを有効にして接続し、要
 
 ## 最後にやったこと
 
-- Phase 0-13 のコードレビュー指摘 4 点を `tools/update_holidays_jp.py`・`tools/test_update_holidays_jp.py` へ反映した:
-  - UTF-8 BOM のみ・改行のみ入力での `IndexError` 防止および先頭空行つき CP932 CSV の正確な見出し判定・エラー分離。
-  - 4 桁年かつ `1948` 年以降の厳格日付検証、ヘッダ列数 `== 2` チェック、収録年の連続性（歯抜け年）検証。
-  - `--fetch` 時の HTTPS のみリダイレクト制限（`_HttpsOnlyRedirectHandler` と `curl --proto =https --proto-redir =https`）および 5 MB 読み込み上限ガード。
-  - テストでの `sys.path` 補完（`python3 -m unittest tools/test_update_holidays_jp.py` でも実行可能化）。
-- 2 通りの `unittest` 実行経路（全 6 件 PASS）と `python3 tools/update_holidays_jp.py --fetch --dry-run`（1,067 件・1955年〜2027年）の実機通過を確認。
+- Phase 0-13 再レビューの Low 2 件・細かな点を `tools/update_holidays_jp.py`・`tools/test_update_holidays_jp.py` へ反映した:
+  - 未知 `--encoding` 指定時の `LookupError` を `HolidayCsvError` へ変換し、`main()` で `http.client.HTTPException`（`IncompleteRead` 等）も捕捉。
+  - `write_utf8_atomic` に `flush`＋`os.fsync` と `os.chmod(0o644)` を追加し、`data/holidays_jp.csv` のローカル権限も `0644` へ統一。
+  - `_HttpsOnlyRedirectHandler` のリダイレクト拒否時に応答 `fp` を明示的にクローズするよう修正し、ユニットテストを追加。
+- 2 通りの `unittest` 実行経路（全 6 件 PASS）と `--encoding no-such-codec` の安全終了を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
 
-- 2026-11-30 Phase 0-13（祝日 CSV 変換方式と `data/holidays_jp.csv` 形式の確定）: 変換スクリプト `tools/update_holidays_jp.py` は Python 3 標準ライブラリのみで実装し、`--input`（オフライン変換）と `--fetch`（内閣府公式 CSV 取得）の両方を提供する。出力 `data/holidays_jp.csv` は UTF-8・BOM なし・LF 改行・ヘッダなし・厳密昇順の `YYYY-MM-DD,名前` 形式（現時点で 1955年〜2027年・1,067 件）とし、`fuda-core` から `include_str!` でオフライン読み込みする。macOS の Python.org 版 Python で OpenSSL の CA 証明書検証エラーが出た場合のみ、証明書検証を無効化せず OS 標準 `curl`（`https://` 限定）へフォールバックする。
+- 2026-11-30 Phase 0-13（祝日 CSV 変換方式と `data/holidays_jp.csv` 形式の確定）: 変換スクリプト `tools/update_holidays_jp.py` は Python 3 標準ライブラリのみで実装し、`--input`（オフライン変換）と `--fetch`（内閣府公式 CSV 取得）の両方を提供する。出力 `data/holidays_jp.csv` は UTF-8・BOM なし・LF 改行・ヘッダなし・厳密昇順の `YYYY-MM-DD,名前` 形式（現時点で 1955年〜2027年・1,067 件）とし、`fuda-core` から `include_str!` でオフライン読み込みする。変換時は 4 桁年（`1948` 年以降）・ヘッダ 2 列・収録年の連続性（歯抜けなし）を検証し、`flush`/`fsync`＋`0o644` のアトミック書き込みを行う。`--fetch` は初期 URL・リダイレクト先とも `https://` に固定＋5 MB 上限とし、macOS の Python.org 版 Python で OpenSSL の CA 証明書検証エラーが出た場合のみ、証明書検証を無効化せず OS 標準 `curl` へフォールバックする。
 
 - 2026-11-30 Phase 0-11・0-12 レビュー反映（本番移植時の安全契約の確定）: バックアップ復元関数は稼働中の接続を `&mut Option<Connection>` で受け取って復元前バックアップ後に確実ドロップする形とし（Windows `ERROR_SHARING_VIOLATION` 回避）、`-wal`/`-shm`/`.restoring` は `OsString` 連結で扱う。また自動バックアップのローテーション対象は `fuda-YYYY-MM-DD-HHMMSS[-<1以上の整数>].sqlite3` に厳密一致するファイルだけに限定し、復元検査では `1..=CURRENT_SCHEMA_VERSION` を許可して再接続時にマイグレーションを適用する。UI の選択ボタンは `accessible-checkable` / `accessible-checked` と非色覚視覚区別（下線・ウェイト）を必須とする。
 

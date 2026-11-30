@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import http.client
 import io
 import os
 import shutil
@@ -58,6 +59,8 @@ def decode_cabinet_csv(raw_bytes: bytes, encoding: str = "auto") -> str:
     for enc in candidates:
         try:
             text = raw_bytes.decode(enc)
+        except LookupError as err:
+            raise HolidayCsvError(f"未知の文字コード名です: {enc!r}") from err
         except UnicodeDecodeError as err:
             last_err = err
             continue
@@ -170,6 +173,9 @@ def write_utf8_atomic(output_path: Path, content: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, output_path)
     except Exception:
         if tmp_path.exists():
@@ -201,6 +207,8 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not newurl.startswith("https://"):
+            if fp is not None:
+                fp.close()
             raise HolidayCsvError(
                 f"安全のため https:// 以外へのリダイレクトは拒否しました: {newurl!r}"
             )
@@ -358,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"出典・利用規約の確認先: {CABINET_OFFICE_GUIDE_URL}")
         return 0
-    except (HolidayCsvError, OSError, urllib.error.URLError) as err:
+    except (HolidayCsvError, OSError, urllib.error.URLError, http.client.HTTPException) as err:
         print(f"エラー: {err}", file=sys.stderr)
         return 1
 

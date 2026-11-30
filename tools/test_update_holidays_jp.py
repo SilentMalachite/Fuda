@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import datetime
 import io
+import os
 import ssl
+import stat
 import sys
 import tempfile
 import unittest
@@ -118,6 +120,13 @@ class UpdateHolidaysJpTest(unittest.TestCase):
         with self.assertRaises(HolidayCsvError):
             convert_bytes(dup_csv)
 
+        # 未知の文字コード指定は LookupError ではなく HolidayCsvError にする
+        with self.assertRaises(HolidayCsvError):
+            convert_bytes(
+                "国民の祝日・休日月日,国民の祝日・休日名称\n2026/1/1,元日\n".encode("utf-8"),
+                encoding="no-such-codec",
+            )
+
         # 名称にカンマを含む
         comma_csv = (
             '国民の祝日・休日月日,国民の祝日・休日名称\n'
@@ -144,23 +153,31 @@ class UpdateHolidaysJpTest(unittest.TestCase):
             self.assertEqual(rc_dry, 0)
             self.assertFalse(dst.exists())
 
-            # 通常変換では UTF-8 LF ファイルが生成される
+            # 通常変換では UTF-8 LF（POSIX では 0644）ファイルが生成される
             rc = main(["--input", str(src), "--output", str(dst)])
             self.assertEqual(rc, 0)
             self.assertEqual(
                 dst.read_bytes(),
                 "2025-01-01,元日\n2026-11-23,勤労感謝の日\n".encode("utf-8"),
             )
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(dst.stat().st_mode), 0o644)
+
+            # 不正な --encoding 指定でもトレースバックを出さず終了コード 1 を返す
+            rc_bad_enc = main(["--input", str(src), "--encoding", "no-such-codec", "--dry-run"])
+            self.assertEqual(rc_bad_enc, 1)
 
     def test_fetch_guards_https_redirect_size_limit_and_curl_fallback(self) -> None:
         with self.assertRaises(HolidayCsvError):
             fetch_cabinet_csv("http://example.com/syukujitsu.csv")
 
-        # https -> http リダイレクトを拒否する
+        # https -> http リダイレクトを拒否し、応答ストリームを閉じる
         handler = _HttpsOnlyRedirectHandler()
         req = urllib.request.Request("https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv")
+        fake_fp = mock.MagicMock()
         with self.assertRaises(HolidayCsvError):
-            handler.redirect_request(req, None, 302, "Found", {}, "http://example.com/x.csv")
+            handler.redirect_request(req, fake_fp, 302, "Found", {}, "http://example.com/x.csv")
+        fake_fp.close.assert_called_once()
 
         # 5 MB 超過レスポンスを拒否する
         oversized = io.BytesIO(b"a" * (MAX_CSV_BYTES + 1))
