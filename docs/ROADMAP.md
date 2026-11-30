@@ -45,7 +45,7 @@
 - [ ] 0-11（Windows）同じスリープ復帰時の `slint::Timer` 挙動（連打有無・`Instant` 経過・壁時計判定）の確認を Windows 実機で行う。
 
 ### データと道具
-- [ ] 0-12 SQLite: 接続、PRAGMA、`user_version` でのマイグレーション、`VACUUM INTO` でのバックアップ。SPEC §8.3 のスキーマがそのまま通るか。
+- [x] 0-12 SQLite: 接続、PRAGMA、`user_version` でのマイグレーション、`VACUUM INTO` でのバックアップ。SPEC §8.3 のスキーマがそのまま通るか。（`rusqlite 0.43.0` / SQLite 3.54.1 で確認済み。SPEC §8.3 `0001_init.sql` が一字一句そのまま通り、`WAL` / `foreign_keys = ON` / `synchronous = NORMAL` / `busy_timeout = 3000`、`PRAGMA user_version` 1 トランザクション管理（ロールバック・将来版拒否）、`VACUUM INTO ?1` パラメータバインド、同秒連番・7 世代ローテーション・5 段階安全復元を `--check-sqlite` と単体テスト 8 件で確認）。
 - [ ] 0-13 内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプト（`tools/`）。
 - [ ] 0-14 Slint の MCP サーバーを有効にして、Claude Code からつなぐ。要素ツリー・アクセシビリティ情報・スクリーンショットが取れるか。（`CLAUDE.md`「Slint 用の道具」）
 - [ ] 0-15 Slint のテスト用バックエンドで、ボタンを押して結果を確かめるテストが書けるか調べる。

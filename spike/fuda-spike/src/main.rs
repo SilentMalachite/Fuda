@@ -9,6 +9,7 @@ mod notice_platform;
 mod os_notify;
 mod single_instance;
 mod sleep_timer;
+mod sqlite_spike;
 mod tray;
 
 use std::cell::RefCell;
@@ -769,12 +770,15 @@ fn start_delayed_notice_timer(
 }
 
 fn main() -> anyhow::Result<()> {
-    // Phase 0-10 / 0-11 実機検証モードは既存アプリ起動中にも独立実行できるよう排他ロック取得前に処理する
+    // Phase 0-10 / 0-11 / 0-12 実機検証モードは既存アプリ起動中にも独立実行できるよう排他ロック取得前に処理する
     if std::env::args().any(|arg| arg == "--check-login-item") {
         return login_item::run_cli_verification();
     }
     if std::env::args().any(|arg| arg == "--check-sleep-timer") {
         return sleep_timer::run_cli_verification();
+    }
+    if std::env::args().any(|arg| arg == "--check-sqlite") {
+        return sqlite_spike::run_cli_verification();
     }
 
     // DB や UI を開く前に必ず `fuda.lock` を取得し、二重起動時は既存ウィンドウを手前に出して終了する（SPEC §9.5）

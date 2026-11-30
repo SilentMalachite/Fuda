@@ -7,20 +7,21 @@
 
 ## いまの状態（1行）
 
-Phase 0-11（スリープ復帰時の `slint::Timer` 挙動確認: `i-slint-core` 実装解析・`NSWorkspace` 通知連携・壁時計 `last_checked_at` 判定）完了・macOS 実機確認済み。次は Phase 0-12（SQLite: PRAGMA・`user_version` マイグレーション・`VACUUM INTO`・SPEC §8.3 スキーマ確認）。
+Phase 0-12（SQLite: 接続・PRAGMA・`user_version` マイグレーション・`VACUUM INTO ?1` バックアップ・SPEC §8.3 スキーマ検証）完了。次は Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプト）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-12（SQLite: 接続、PRAGMA、`user_version` でのマイグレーション、`VACUUM INTO` でのバックアップ、SPEC §8.3 のスキーマがそのまま通るか）を `spike/` で調査・実装する。
+ROADMAP Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプトを `tools/` に作る）を実装・確認する。
 
 ## 最後にやったこと
 
-- `i-slint-core 1.19.0`（`timers.rs`）・`i-slint-backend-winit 1.19.0`・`winit 0.30.13` のタイマー・時計実装を調査し、期限切れ `TimerMode::Repeated` は 1 回のみ実行＋`self.now() + duration` 再設定で連打しないこと、`std::time::Instant` が macOS 等でスリープ中停止するため復帰後は残り周期分だけ遅延し得ることを確認。
-- `spike/fuda-spike/src/sleep_timer.rs` と `spike/fuda-spike/ui/phase11_sleep_timer.slint` を新規作成し、壁時計経過 vs `Instant` 経過の乖離計測・連打検知・SPEC §8.8 準拠の `last_checked_at` 判定（24 時間打ち切り）・macOS `NSWorkspaceWillSleepNotification` / `NSWorkspaceDidWakeNotification` 観測・模擬スリープ再現・`NoticeWindow` 連携を実装して `main.slint` / `main.rs` / `notice.rs` へ接続。
-- macOS 実機での GUI 起動・スリープ復帰確認および `--check-sleep-timer` 自己診断を完了し、`docs/ROADMAP.md` の `0-11（macOS）` を `[x]` へ更新。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo test --workspace`（全 57 件 PASS）を確認。
+- `spike/fuda-spike/migrations/0001_init.sql` に `docs/SPEC.md` §8.3 のスキーマを一字一句そのまま配置し、`rusqlite 0.43.0`（同梱 SQLite 3.54.1）上で全 9 テーブル・全 8 インデックス・厳格 `CHECK` 制約・部分ユニーク制約・外部キー `ON DELETE RESTRICT` / `CASCADE` がそのまま通ることを検証。
+- `spike/fuda-spike/src/sqlite_spike.rs` を新規作成して `main.rs` へ接続（`--check-sqlite` 実ファイル検証追加）し、SPEC §8.2 PRAGMA 適用、`PRAGMA user_version` による 1 マイグレーション = 1 トランザクション実行（失敗時ロールバック・将来版拒否）、初期ボード作成、`VACUUM INTO ?1` パラメータバインドによる WAL 書き込み直後バックアップ（日本語・スペース・`'` 含むパス対応）、同秒連番と数値キー順での 7 世代ローテーション、および §8.10 安全復元手順（破損・テーブル不足ファイル事前拒否含む）を実装・検証。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo run -p fuda-spike -- --check-sqlite`（全項目 PASS）、`cargo test --workspace`（全 65 件 PASS：新規 `sqlite_spike::tests` 8 件含む）を確認し、`docs/ROADMAP.md` の `0-12` を `[x]` へ更新。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-12（SPEC §8.3 スキーマの無改変適用と `VACUUM INTO ?1`・世代管理の確定）: `rusqlite 0.43.0`（SQLite 3.54.1）で `docs/SPEC.md` §8.3 の `0001_init.sql`（`date(col) IS col`、`strftime('%Y-%m-%d %H:%M', ...) IS ...`、厳格 `weekdays` `GLOB`、部分ユニーク制約等）が一字一句変更なしでそのまま通ることを確認した。`PRAGMA user_version` は SQLite 仕様上パラメータバインド不可のため `u32` 値を明示整形して設定し、バックアップの `VACUUM INTO ?1` はパラメータバインドのみで日本語・空白・`'` を含むパスでも `-wal` なしで安全に動作することを確認した。また `prune_old_backups` では `'-'`（ASCII 45）< `'.'`（ASCII 46）により辞書順ソートだと `fuda-YYYY-MM-DD-HHMMSS.sqlite3` が同秒連番 `-1`, `-2` より新しいと誤判定されるため、`(stamp, seq: usize)` タプルキーの降順で古いものを落とす方式に確定した。
 
 - 2026-11-30 Phase 0-11（スリープ復帰時の `slint::Timer` 設計と壁時計 `last_checked_at`＋`NSWorkspaceDidWakeNotification` 併用方針）: `i-slint-core 1.19.0` の `TimerList::activate_expired` は期限切れの繰り返しタイマーを 1 回だけコールバック実行し次回期限を `self.now() + duration` で再計算するため、スリープ中の未発火分が復帰時にまとめて連打されない。一方 `Platform::duration_since_start()` は `std::time::Instant::now()` に依存し、macOS（`CLOCK_UPTIME_RAW`）や Linux（`CLOCK_MONOTONIC`）ではスリープ中に時計が停止して復帰後のタイマー発火が残り周期分だけ遅れる。そのため Phase 4 本番の `notifier.rs` でも SPEC §8.8 どおり壁時計の `last_checked_at` 差分（2分超）でスリープ復帰と「閉じているあいだの知らせ（過去24時間まで）」を判定し、必要に応じて macOS の `NSWorkspaceDidWakeNotification` で復帰直後の即時確認を行える構成とする。
 - 2026-11-30 依存フィーチャー追加（`spike/fuda-spike`）: 既存依存 `objc2-app-kit` に `NSWorkspace`、既存依存 `objc2-foundation` に `NSNotification`・`NSOperation`・`block2` のフィーチャーのみを追加（新規クレート・新規ライセンス追加なし）。
