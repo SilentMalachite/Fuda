@@ -5,6 +5,7 @@ mod date_time_picker;
 mod fonts;
 mod notice;
 mod notice_platform;
+mod single_instance;
 mod tray;
 
 use std::cell::RefCell;
@@ -489,6 +490,50 @@ fn sync_tray_all(main_ui: &SpikeWindow, tray_ui: &FudaTrayIcon, snapshot: &tray:
     tray_ui.set_status_summary(snapshot.status_summary_text.as_str().into());
 }
 
+/// `SingleInstanceViewSnapshot` の状態・ログをメインウィンドウへ反映する
+fn sync_single_instance_view(
+    ui: &SpikeWindow,
+    snapshot: &single_instance::SingleInstanceViewSnapshot,
+) {
+    ui.set_si_current_pid(snapshot.current_pid);
+    ui.set_si_lock_path_text(snapshot.lock_path_text.as_str().into());
+    ui.set_si_ipc_path_text(snapshot.ipc_path_text.as_str().into());
+    ui.set_si_activation_count(snapshot.activation_count);
+    ui.set_si_last_sender_text(snapshot.last_sender_text.as_str().into());
+    ui.set_si_pending_message(snapshot.pending_message.as_str().into());
+    ui.set_si_log_text(snapshot.log_text.as_str().into());
+}
+
+/// 確認用に 2 つ目の `fuda-spike` プロセスを別スレッドで起動し、終了結果を UI ログへ返す
+fn spawn_second_instance_async(main_weak: slint::Weak<SpikeWindow>) {
+    std::thread::spawn(move || {
+        let message = match std::env::current_exe() {
+            Ok(exe) => match std::process::Command::new(&exe).output() {
+                Ok(output) => {
+                    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    let detail = if !stdout.is_empty() {
+                        stdout
+                    } else if !stderr.is_empty() {
+                        stderr
+                    } else {
+                        "(出力なし)".to_string()
+                    };
+                    format!("2つ目の起動結果 (exit={}): {detail}", output.status)
+                }
+                Err(err) => format!("2つ目の起動に失敗しました: {err}"),
+            },
+            Err(err) => format!("実行ファイルパスの取得に失敗しました: {err}"),
+        };
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(main_ui) = main_weak.upgrade() {
+                main_ui.invoke_si_external_log(message.into());
+            }
+        });
+    });
+}
+
 /// Phase 0-7/0-8 の単発 5 秒後知らせテスト用タイマーを起動する
 fn start_delayed_notice_timer(
     delayed_notice_timer: &Rc<RefCell<Option<slint::Timer>>>,
@@ -522,6 +567,23 @@ fn start_delayed_notice_timer(
 }
 
 fn main() -> anyhow::Result<()> {
+    // DB や UI を開く前に必ず `fuda.lock` を取得し、二重起動時は既存ウィンドウを手前に出して終了する（SPEC §9.5）
+    let data_dir = single_instance::resolve_spike_data_dir();
+    let instance_lock = match single_instance::SingleInstanceLock::acquire(&data_dir)? {
+        single_instance::AcquireOutcome::Primary(lock) => {
+            println!(
+                "Single instance lock acquired: {} (IPC: {})",
+                lock.lock_path().display(),
+                lock.ipc_endpoint()
+            );
+            lock
+        }
+        single_instance::AcquireOutcome::AlreadyRunning { notified, detail } => {
+            println!("二重起動を検知して終了します (notified={notified}): {detail}");
+            return Ok(());
+        }
+    };
+
     let version = sqlite_version()?;
     println!("SQLite version: {version}");
 
@@ -1500,6 +1562,184 @@ fn main() -> anyhow::Result<()> {
                 let _ = tray_ui.show();
                 main_ui.set_tray_quick_inbox_text("".into());
                 sync_tray_all(&main_ui, &tray_ui, &snapshot);
+            }
+        });
+    }
+
+    // Phase 0-8b: 二重起動防止とローカル IPC サーバの起動
+    let single_instance_state = Rc::new(RefCell::new(
+        single_instance::SingleInstanceSpikeState::new(
+            instance_lock.lock_path(),
+            instance_lock.ipc_endpoint(),
+        ),
+    ));
+    let si_delayed_timer: Rc<RefCell<Option<slint::Timer>>> = Rc::new(RefCell::new(None));
+    {
+        let snapshot = single_instance_state.borrow().snapshot();
+        sync_single_instance_view(&ui, &snapshot);
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let si_state = Rc::clone(&single_instance_state);
+        let tray_state = Rc::clone(&tray_state);
+        ui.on_si_external_activation(move |sender_pid| {
+            let req = single_instance::ActivationRequest {
+                sender_pid: u32::try_from(sender_pid).ok(),
+            };
+            let si_snap = {
+                let mut st = si_state.borrow_mut();
+                let log = st.on_activation_received(req);
+                println!("{log}");
+                st.snapshot()
+            };
+            let tray_snap = {
+                let mut st = tray_state.borrow_mut();
+                st.set_pending_message("");
+                st.record_log("[IPC] 2つ目の起動を検知して既存ウィンドウを手前に表示");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                if let Err(err) = notice_platform::bring_main_window_to_front(main_ui.window()) {
+                    eprintln!("警告: 二重起動時の既存ウィンドウ表示に失敗しました: {err}");
+                }
+                sync_single_instance_view(&main_ui, &si_snap);
+                if let Some(tray_ui) = tray_weak.upgrade() {
+                    sync_tray_all(&main_ui, &tray_ui, &tray_snap);
+                }
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let si_state = Rc::clone(&single_instance_state);
+        ui.on_si_external_log(move |message| {
+            let snapshot = {
+                let mut st = si_state.borrow_mut();
+                let log = st.record_log(message.as_str());
+                println!("{log}");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_single_instance_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    let _single_instance_guard = {
+        let main_weak = ui.as_weak();
+        instance_lock.start_ipc_server(move |req| {
+            let main_weak = main_weak.clone();
+            let sender_pid = req
+                .sender_pid
+                .and_then(|pid| i32::try_from(pid).ok())
+                .unwrap_or(-1);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(main_ui) = main_weak.upgrade() {
+                    main_ui.invoke_si_external_activation(sender_pid);
+                }
+            });
+        })?
+    };
+
+    {
+        let main_weak = ui.as_weak();
+        let si_state = Rc::clone(&single_instance_state);
+        ui.on_si_spawn_second_instance(move || {
+            let snapshot = {
+                let mut st = si_state.borrow_mut();
+                st.set_pending_message("2つ目の fuda-spike を起動して二重起動防止を検証中です。");
+                let log = st.record_log("確認用に 2 つ目の fuda-spike プロセスを起動します");
+                println!("{log}");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_single_instance_view(&main_ui, &snapshot);
+            }
+            spawn_second_instance_async(main_weak.clone());
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let tray_weak = tray_ui.as_weak();
+        let si_state = Rc::clone(&single_instance_state);
+        let tray_state = Rc::clone(&tray_state);
+        let si_delayed_timer = Rc::clone(&si_delayed_timer);
+        ui.on_si_close_and_spawn_second(move || {
+            let msg = "メイン窓を閉じました。3秒後に2つ目を起動し、トレイ待機状態から復帰することを確認します。";
+            let (ensured_tray_visible, si_snap, tray_snap) = {
+                let mut s_st = si_state.borrow_mut();
+                s_st.set_pending_message(msg);
+                let log = s_st.record_log(msg);
+                println!("{log}");
+
+                let mut t_st = tray_state.borrow_mut();
+                let ensured = !t_st.snapshot().tray_visible;
+                if ensured {
+                    t_st.set_tray_visible(true);
+                }
+                t_st.set_pending_message(msg);
+                t_st.record_log(msg);
+                (ensured, s_st.snapshot(), t_st.snapshot())
+            };
+
+            if let (Some(main_ui), Some(tray_ui)) = (main_weak.upgrade(), tray_weak.upgrade()) {
+                if ensured_tray_visible {
+                    let _ = tray_ui.show();
+                }
+                sync_single_instance_view(&main_ui, &si_snap);
+                sync_tray_all(&main_ui, &tray_ui, &tray_snap);
+                let _ = main_ui.hide();
+            }
+
+            let timer = slint::Timer::default();
+            let main_weak_t = main_weak.clone();
+            timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_secs(3),
+                move || {
+                    spawn_second_instance_async(main_weak_t.clone());
+                },
+            );
+            *si_delayed_timer.borrow_mut() = Some(timer);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let data_dir_for_ipc = data_dir.clone();
+        ui.on_si_send_direct_ipc(move || {
+            let main_weak = main_weak.clone();
+            let dir = data_dir_for_ipc.clone();
+            std::thread::spawn(move || {
+                let (ok, detail) = single_instance::notify_existing_instance(&dir);
+                let message = format!("直接ローカル IPC 送信 (ok={ok}): {detail}");
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(main_ui) = main_weak.upgrade() {
+                        main_ui.invoke_si_external_log(message.into());
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let si_state = Rc::clone(&single_instance_state);
+        let si_delayed_timer = Rc::clone(&si_delayed_timer);
+        ui.on_si_reset(move || {
+            si_delayed_timer.borrow_mut().take();
+            let snapshot = {
+                let mut st = si_state.borrow_mut();
+                let log = st.reset();
+                println!("{log}");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_single_instance_view(&main_ui, &snapshot);
             }
         });
     }

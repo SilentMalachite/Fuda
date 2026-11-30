@@ -10,6 +10,7 @@ import { Phase05DragDropView, SpikeBoardCard } from "phase05_drag_drop.slint";
 import { Phase06DateTimeView } from "phase06_date_time.slint";
 import { Phase07NoticeView } from "phase07_notice.slint";
 import { Phase08TrayView } from "phase08_tray.slint";
+import { Phase08bSingleInstanceView } from "phase08b_single_instance.slint";
 
 export { Theme, NoticeWindow, SpikeNoticeItem, FudaTrayIcon }
 
@@ -80,7 +81,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-8: SystemTrayIcon と背景動作)");
+    title: @tr("fuda 技術確認 (Phase 0-8b: 二重起動防止とローカル IPC)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -89,8 +90,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ（初期表示）
-    in-out property <int> active-tab: 6;
+    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動（初期表示）
+    in-out property <int> active-tab: 7;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -195,6 +196,23 @@ export component SpikeWindow inherits Window {
     callback tray-close-and-trigger-notice();
     callback tray-quick-inbox-accepted(string);
     callback tray-reset();
+
+    // Phase 0-8b 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <int> si-current-pid: 0;
+    in property <string> si-lock-path-text: "";
+    in property <string> si-ipc-path-text: "";
+    in property <int> si-activation-count: 0;
+    in property <string> si-last-sender-text: "";
+    in property <string> si-pending-message: "";
+    in property <string> si-log-text: "";
+
+    callback si-spawn-second-instance();
+    callback si-close-and-spawn-second();
+    callback si-send-direct-ipc();
+    callback si-reset();
+    // 別スレッド（IPC サーバ／子プロセス待機）からメインスレッドへ通知するための中継コールバック
+    callback si-external-activation(int);
+    callback si-external-log(string);
 
     FocusScope {
         width: 100%;
@@ -304,6 +322,14 @@ export component SpikeWindow inherits Window {
                         selected: root.active-tab == 6;
                         clicked => {
                             root.active-tab = 6;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-8b 二重起動");
+                        selected: root.active-tab == 7;
+                        clicked => {
+                            root.active-tab = 7;
                         }
                     }
                 }
@@ -499,6 +525,29 @@ export component SpikeWindow inherits Window {
                 }
                 reset-tray => {
                     root.tray-reset();
+                }
+            }
+
+            if root.active-tab == 7: Phase08bSingleInstanceView {
+                vertical-stretch: 1;
+                current-pid: root.si-current-pid;
+                lock-path-text: root.si-lock-path-text;
+                ipc-path-text: root.si-ipc-path-text;
+                activation-count: root.si-activation-count;
+                last-sender-text: root.si-last-sender-text;
+                pending-message: root.si-pending-message;
+                log-text: root.si-log-text;
+                spawn-second-instance => {
+                    root.si-spawn-second-instance();
+                }
+                close-and-spawn-second => {
+                    root.si-close-and-spawn-second();
+                }
+                send-direct-ipc => {
+                    root.si-send-direct-ipc();
+                }
+                reset-single-instance => {
+                    root.si-reset();
                 }
             }
         }
