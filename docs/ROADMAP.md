@@ -35,7 +35,8 @@
   - 非アクティブ表示のまま明示的にフォーカスを移した際のキーボード操作可否（メインウィンドウ上部「いま出ている知らせ」欄との併用設計を含む）（macOS 確認済み）
 - [ ] 0-7b 同じ「知らせの窓」（`WS_EX_NOACTIVATE`＋`HWND_TOPMOST`・`GetMonitorInfoW` 作業領域配置・他アプリ入力中フォーカス非奪取・キーボード操作）の確認を Windows で行う。
 - [x] 0-8 `SystemTrayIcon` をトレイに出し、メニューを付ける。メインのウィンドウを閉じても、イベントループが続き、`slint::Timer` が動き続けるか。（macOS 実機確認済み。`SystemTrayIcon` 表示・動的メニュー再構築・メインウィンドウ閉鎖後のイベントループと `slint::Timer` 継続・閉鎖中の知らせの窓表示・トレイからの復帰／とりあえずに書く／完全終了を確認）
-- [ ] 0-8b 二重起動防止（`fuda.lock` の `std::fs::File::try_lock` 排他ロック＋ネットワークを使わないローカル IPC で既存ウィンドウを手前に出す）を macOS と Windows で確かめる。
+- [x] 0-8b（macOS）二重起動防止（`fuda.lock` の `std::fs::File::try_lock` 排他ロック＋ネットワークを使わないローカル IPC［`AF_UNIX` `fuda.ipc`］で既存ウィンドウを手前に出す）を macOS 実機で確認済み（起動中・トレイ待機中・別ターミナル再起動のいずれでも二重起動せず既存ウィンドウが手前に復帰し、2つ目は DB／UI を開かず即終了することを確認）。
+- [ ] 0-8b（Windows）同じ二重起動防止（`fuda.lock`＋Named Pipe ローカル IPC）の確認を Windows で行う。
 - [ ] 0-9 パソコンの通知（候補 `notify-rust`）が macOS と Windows で出るか。macOS では .app にしないと出ないか、Windows ではアプリの ID の登録が要るか。
 - [ ] 0-10 パソコンの起動時に動かす（候補 `auto-launch`）が macOS と Windows でできるか。
 - [ ] 0-11 パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか（遅れて1回来るか、まとめて来るか）。

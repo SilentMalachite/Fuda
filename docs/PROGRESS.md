@@ -7,18 +7,20 @@
 
 ## いまの状態（1行）
 
-Phase 0-8（`SystemTrayIcon` と閉鎖後の背景動作）完了・macOS 実機確認済み。次は Phase 0-8b（二重起動防止）。
+Phase 0-8b（macOS 二重起動防止・ローカル IPC）完了・macOS 実機確認済み。次は Phase 0-9（パソコンの通知）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-8b（`fuda.lock` の `std::fs::File::try_lock` 排他ロック＋ネットワークを使わないローカル IPC で既存ウィンドウを手前に出す）を `spike/` に実装して macOS 実機で確認する。
+ROADMAP Phase 0-9（パソコンの通知［候補 `notify-rust`］が macOS と Windows で出るか、macOS では `.app` にしないと出ないか等を調査・確認）を `spike/` に実装して確認する。
 
 ## 最後にやったこと
 
-- `spike/fuda-spike` で Phase 0-8（`SystemTrayIcon` 表示・動的メニュー・メインウィンドウ閉鎖後のイベントループ／3秒 `slint::Timer`／知らせの窓継続動作・トレイからの「fuda を開く」「とりあえずに書く」「fuda を終わる」）の macOS 実機動作を確認し、`docs/ROADMAP.md` の `0-8` を完了にした。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo test --workspace`（全 32 件 PASS）、`cargo build --workspace` を確認。
+- `spike/fuda-spike` で Phase 0-8b（`fuda.lock` 排他ロック＋`AF_UNIX` `fuda.ipc` による起動中／トレイ待機中／別ターミナル再起動の二重起動防止と既存ウィンドウ復帰）の macOS 実機動作を確認し、`docs/ROADMAP.md` の `0-8b` を macOS 完了／Windows 未確認へ更新。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo build --workspace`、`cargo test --workspace`（全 36 件 PASS）を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-8b（二重起動防止と非ブロッキングローカル IPC）: DB・Slint 初期化より前に `fuda.lock` を `std::fs::File::try_lock` で排他取得し、`WouldBlock` 時はネットワークを使わないローカル IPC（Unix は `AF_UNIX` `fuda.ipc`［`0o600`、macOS 104 バイト制限超過時は `/tmp` へ退避］、Windows は Named Pipe）へ最大 5 回×100ms リトライで通知して静かに終了する構成を採用。Unix 側は `Drop` 時のデッドロックを防ぐため `UnixListener::set_nonblocking(true)`＋25ms 間隔ループとし、`accept()` 後のクライアントソケットは macOS/BSD の継承対策で `set_nonblocking(false)` へ戻す。また別スレッドから `Rc<RefCell<...>>` を触らないよう `SpikeWindow` の中継コールバック＋`slint::invoke_from_event_loop` でメインスレッドへ戻す方針を確定。
 
 - 2026-11-29 Phase 0-8（`SystemTrayIcon` とイベントループ継続）: Slint 1.19.0 の `SystemTrayIcon` は非空の `icon` 設定＋`visible: true` で自動的に `SlintContext::keep_alive()` を保持するため、`ui.run()` の代わりに `ui.show()?` / `tray_ui.show()?` / `slint::run_event_loop()?` を呼ぶだけでメインウィンドウ閉鎖後もイベントループと `slint::Timer` が動き続ける設計を実装。また `FudaTrayIcon` 継承時の `clicked` は `ui/tray.slint` 内で `clicked => { root.open-app(); }` として転送し、トレイ非表示中にメイン窓を閉じた場合は終了漏れ防止のため `quit_event_loop()` するガードを採用。
 
@@ -69,6 +71,7 @@ ROADMAP Phase 0-8b（`fuda.lock` の `std::fs::File::try_lock` 排他ロック�
 ## わかっている問題
 
 - エージェントのサンドボックス内で通常の `/Users/hiro/.cargo/bin/cargo` を実行すると、`~/.cargo/bin/rustup-init` の削除試行エラー（`Operation not permitted`）や、間接依存 `convert_case 0.10.0` に同梱された `rust-toolchain.toml`（`channel = "1.83.0"`）への `rustup` 同期エラーが発生する。回避策としてツールチェーン直下（`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`）を `PATH` の先頭に置いて実行している。
+- `0-8b`（Windows での二重起動防止・Named Pipe ローカル IPC 確認）は未確認。
 - `0-7b`（Windows での知らせの窓のフォーカス非奪取・作業領域配置確認）は未確認。
 - `0-3b`（Windows 日本語入力確認）は未確認。
 - `0-1b`（Windows ビルド）は未確認。

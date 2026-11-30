@@ -230,10 +230,6 @@ pub struct SingleInstanceGuard {
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
-        #[cfg(unix)]
-        {
-            unix_ipc::wake_and_cleanup(&self.ipc_endpoint);
-        }
         #[cfg(target_os = "windows")]
         {
             windows_ipc::wake_server(&self.ipc_endpoint);
@@ -323,8 +319,11 @@ mod unix_ipc {
                 ipc_path.display()
             )
         })?;
-        // 同一ユーザーのみ接続できるよう権限を 0600 に限定する
+        // 同一ユーザーのみ接続できるよう権限を 0600 に限定し、Drop 時に connect なしで確実停止できるよう非ブロッキング化する
         let _ = std::fs::set_permissions(&ipc_path, std::fs::Permissions::from_mode(0o600));
+        listener
+            .set_nonblocking(true)
+            .context("ローカル IPC ソケットの非ブロッキング設定に失敗しました")?;
 
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_flag = Arc::clone(&shutdown);
@@ -358,6 +357,8 @@ mod unix_ipc {
                     if shutdown.load(Ordering::Acquire) {
                         break;
                     }
+                    // macOS/BSD では非ブロッキング listener から accept したソケットも非ブロッキングを継承するため戻す
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(IPC_IO_TIMEOUT));
                     let _ = stream.set_write_timeout(Some(IPC_IO_TIMEOUT));
                     let mut buf = [0u8; 128];
@@ -370,6 +371,9 @@ mod unix_ipc {
                         let _ = stream.flush();
                         on_activate(req);
                     }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(25));
                 }
                 Err(err) => {
                     if shutdown.load(Ordering::Acquire) {
@@ -398,10 +402,6 @@ mod unix_ipc {
         } else {
             anyhow::bail!("想定外の IPC 応答: {resp}");
         }
-    }
-
-    pub fn wake_and_cleanup(endpoint: &str) {
-        let _ = UnixStream::connect(endpoint);
     }
 }
 
