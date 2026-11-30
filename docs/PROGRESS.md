@@ -15,11 +15,14 @@ ROADMAP Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv`
 
 ## 最後にやったこと
 
-- `spike/fuda-spike/migrations/0001_init.sql` に `docs/SPEC.md` §8.3 のスキーマを一字一句そのまま配置し、`rusqlite 0.43.0`（同梱 SQLite 3.54.1）上で全 9 テーブル・全 8 インデックス・厳格 `CHECK` 制約・部分ユニーク制約・外部キー `ON DELETE RESTRICT` / `CASCADE` がそのまま通ることを検証。
-- `spike/fuda-spike/src/sqlite_spike.rs` を新規作成して `main.rs` へ接続（`--check-sqlite` 実ファイル検証追加）し、SPEC §8.2 PRAGMA 適用、`PRAGMA user_version` による 1 マイグレーション = 1 トランザクション実行（失敗時ロールバック・将来版拒否）、初期ボード作成、`VACUUM INTO ?1` パラメータバインドによる WAL 書き込み直後バックアップ（日本語・スペース・`'` 含むパス対応）、同秒連番と数値キー順での 7 世代ローテーション、および §8.10 安全復元手順（破損・テーブル不足ファイル事前拒否含む）を実装・検証。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo run -p fuda-spike -- --check-sqlite`（全項目 PASS）、`cargo test --workspace`（全 65 件 PASS：新規 `sqlite_spike::tests` 8 件含む）を確認し、`docs/ROADMAP.md` の `0-12` を `[x]` へ更新。
+- Phase 0-11・0-12 のコードレビュー指摘事項を `spike/fuda-spike` へ反映した:
+  - `sqlite_spike.rs`: 復元時の既存接続受け渡し（`&mut Option<Connection>` による確実なクローズ＆事前拒否時の接続保持）、`OsString` 連結による非 UTF-8 パス対応 `-wal`/`-shm`/`.restoring` 操作、`YYYY-MM-DD-HHMMSS`（＋正の整数連番）厳格一致による自動バックアップ保護、`inspect_backup_file` の過去版許可（`1..=CURRENT_SCHEMA_VERSION`）＋復元後マイグレーション、およびテスト用 `TempDir` の `AtomicUsize` 連番化を実装。
+  - `phase11_sleep_timer.slint` / `sleep_timer.rs` / `main.rs`: 選択系ボタンへ `accessible-checkable`・`accessible-checked`・選択中下線インジケータ・ウェイト差別化を追加し、未使用フィールド `started_wall_secs` の削除とリセット時の `sleep_probe_timer.restart()` 同期を反映。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`--check-sqlite`・`--check-sleep-timer` 自己診断、`cargo test --workspace`（全 65 件 PASS）を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-11・0-12 レビュー反映（本番移植時の安全契約の確定）: バックアップ復元関数は稼働中の接続を `&mut Option<Connection>` で受け取って復元前バックアップ後に確実ドロップする形とし（Windows `ERROR_SHARING_VIOLATION` 回避）、`-wal`/`-shm`/`.restoring` は `OsString` 連結で扱う。また自動バックアップのローテーション対象は `fuda-YYYY-MM-DD-HHMMSS[-<1以上の整数>].sqlite3` に厳密一致するファイルだけに限定し、復元検査では `1..=CURRENT_SCHEMA_VERSION` を許可して再接続時にマイグレーションを適用する。UI の選択ボタンは `accessible-checkable` / `accessible-checked` と非色覚視覚区別（下線・ウェイト）を必須とする。
 
 - 2026-11-30 Phase 0-12（SPEC §8.3 スキーマの無改変適用と `VACUUM INTO ?1`・世代管理の確定）: `rusqlite 0.43.0`（SQLite 3.54.1）で `docs/SPEC.md` §8.3 の `0001_init.sql`（`date(col) IS col`、`strftime('%Y-%m-%d %H:%M', ...) IS ...`、厳格 `weekdays` `GLOB`、部分ユニーク制約等）が一字一句変更なしでそのまま通ることを確認した。`PRAGMA user_version` は SQLite 仕様上パラメータバインド不可のため `u32` 値を明示整形して設定し、バックアップの `VACUUM INTO ?1` はパラメータバインドのみで日本語・空白・`'` を含むパスでも `-wal` なしで安全に動作することを確認した。また `prune_old_backups` では `'-'`（ASCII 45）< `'.'`（ASCII 46）により辞書順ソートだと `fuda-YYYY-MM-DD-HHMMSS.sqlite3` が同秒連番 `-1`, `-2` より新しいと誤判定されるため、`(stamp, seq: usize)` タプルキーの降順で古いものを落とす方式に確定した。
 
@@ -80,6 +83,7 @@ ROADMAP Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv`
   - `slint 1.19.0` の間接依存に含まれる `BSL-1.0`（`clipboard-win`, `error-code`）と `Unlicense`（`ksni`）を SPEC §11.2 / `deny.toml` の許可リストへ追加するか。
   - Phase 1 までに判断: `fuda-app` で予定している `directories` クレートも `dirs-sys` → `option-ext`（`MPL-2.0`）へ依存する可能性があるため、OS API／環境変数による保存先解決へ切り替えるか `MPL-2.0` 扱いを決める。
   - （C-4）SPEC §8.3 / §8.5 のボード削除・列削除時のゴミ箱／しまったカードを含む `column_id`（`ON DELETE RESTRICT`）と Undo 設計、最後の 1 ボード削除可否、および `is_done_column`（0 個・複数個）の部分ユニーク制約の整理。
+  - Phase 0-16 / Phase 4 開始時までに統一: 「閉じているあいだの知らせ」の見出し判定を SPEC §8.8 の文言どおり `fire_at <= いま - 2分` にするか、スリープ区間内（`last_checked_at < fire_at < いま`）で到来したものすべてにするかを確定する。
 
 ## わかっている問題
 

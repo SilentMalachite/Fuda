@@ -254,17 +254,47 @@ pub fn backup_with_vacuum_into(conn: &Connection, dest_path: &Path) -> anyhow::R
     Ok(())
 }
 
-/// バックアップファイル名から `(時刻スタンプ, 同秒連番)` の比較キーを取り出す
+/// パス末尾へ非 UTF-8 を損なわずサフィックス（`-wal` / `-shm` / `.restoring` 等）を連結する
+fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+/// バックアップ名のタイムスタンプ部分が厳密に `YYYY-MM-DD-HHMMSS`（17文字）であるか判定する
+fn is_valid_backup_stamp(stamp: &str) -> bool {
+    let bytes = stamp.as_bytes();
+    if bytes.len() != 17 {
+        return false;
+    }
+    bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'-'
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+        && bytes[11..17].iter().all(u8::is_ascii_digit)
+}
+
+/// アプリが生成したバックアップ名からのみ `(時刻スタンプ, 同秒連番)` の比較キーを取り出す
+///
+/// SPEC §8.10 に従い、`fuda-YYYY-MM-DD-HHMMSS.sqlite3` または
+/// `fuda-YYYY-MM-DD-HHMMSS-<1以上の連番>.sqlite3` 以外のファイルは `None` を返して保護する。
 fn parse_backup_sort_key(name: &str) -> Option<(String, usize)> {
     let stem = name.strip_prefix("fuda-")?.strip_suffix(".sqlite3")?;
+    if is_valid_backup_stamp(stem) {
+        return Some((stem.to_string(), 0));
+    }
     if let Some((stamp, seq_str)) = stem.rsplit_once('-')
-        && stamp.len() == 17
+        && is_valid_backup_stamp(stamp)
         && !seq_str.is_empty()
+        && !seq_str.starts_with('0')
+        && seq_str.bytes().all(|b| b.is_ascii_digit())
         && let Ok(seq) = seq_str.parse::<usize>()
     {
         return Some((stamp.to_string(), seq));
     }
-    Some((stem.to_string(), 0))
+    None
 }
 
 /// バックアップディレクトリ内の `fuda-*.sqlite3` を新しい順に `keep` 件残して削除する（SPEC §8.10）
@@ -330,8 +360,8 @@ pub fn inspect_backup_file(backup_path: &Path) -> anyhow::Result<u32> {
 
     let version = read_user_version(&conn)?;
     anyhow::ensure!(
-        version == CURRENT_SCHEMA_VERSION,
-        "バックアップのスキーマ版（{version}）が想定（{CURRENT_SCHEMA_VERSION}）と一致しません"
+        (1..=CURRENT_SCHEMA_VERSION).contains(&version),
+        "バックアップのスキーマ版（{version}）は復元対象外です（対応範囲: 1..={CURRENT_SCHEMA_VERSION}）"
     );
 
     let mut stmt = conn
@@ -352,9 +382,12 @@ pub fn inspect_backup_file(backup_path: &Path) -> anyhow::Result<u32> {
 
 /// SPEC §8.10 の安全な 5 段階復元手順を実行する
 ///
-/// (1) 検査接続で事前確認 → (2) 現在の DB を復元前バックアップへ保存し接続クローズ →
-/// (3) `-wal` / `-shm` を削除 → (4) 一時ファイル経由で置換 → (5) 再接続して整合性確認。
+/// (1) 検査接続で事前確認（失敗時は `current_conn` を閉じず無傷のまま戻す）→
+/// (2) 稼働中の `current_conn` で復元前バックアップを保存し接続を完全クローズ →
+/// (3) `-wal` / `-shm` を削除 → (4) 一時ファイル経由で置換 →
+/// (5) 再接続・整合性確認・マイグレーション適用後に新しい接続を `current_conn` へ戻す。
 pub fn restore_from_backup(
+    current_conn: &mut Option<Connection>,
     db_path: &Path,
     backup_path: &Path,
     backups_dir: &Path,
@@ -363,44 +396,51 @@ pub fn restore_from_backup(
     // (1) 復元対象のバックアップファイルを検査接続で確認
     inspect_backup_file(backup_path)?;
 
-    // (2) いまの DB を復元前バックアップとして保存してから接続を完全に閉じる
+    // (2) いまの DB を復元前バックアップとして保存してから既存接続を完全に閉じる
     let pre_restore_backup = resolve_backup_path(backups_dir, pre_restore_stamp);
-    {
-        let (current_conn, _pragmas) = open_file_db(db_path)?;
-        backup_with_vacuum_into(&current_conn, &pre_restore_backup)?;
+    if let Some(conn) = current_conn.as_ref() {
+        backup_with_vacuum_into(conn, &pre_restore_backup)?;
+        // Windows でのファイルロック競合（ERROR_SHARING_VIOLATION）を防ぐため確実にドロップする
+        drop(current_conn.take());
+    } else {
+        let (temp_conn, _pragmas) = open_file_db(db_path)?;
+        backup_with_vacuum_into(&temp_conn, &pre_restore_backup)?;
     }
 
-    // (3) 既存の `-wal` と `-shm` を削除する
-    if let Some(db_str) = db_path.to_str() {
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = PathBuf::from(format!("{db_str}{suffix}"));
-            if sidecar.exists() {
-                std::fs::remove_file(&sidecar).with_context(|| {
-                    format!("WAL 関連ファイルの削除に失敗: {}", sidecar.display())
-                })?;
-            }
+    // (3) 既存の `-wal` と `-shm` を非 UTF-8 パスも含め確実に削除する
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = append_path_suffix(db_path, suffix);
+        if sidecar.exists() {
+            std::fs::remove_file(&sidecar)
+                .with_context(|| format!("WAL 関連ファイルの削除に失敗: {}", sidecar.display()))?;
         }
     }
 
     // (4) 同一ディレクトリ内の一時ファイル経由で本体を置き換える
-    let temp_restore_path = db_path.with_extension("sqlite3.restoring");
-    std::fs::copy(backup_path, &temp_restore_path).with_context(|| {
-        format!(
-            "バックアップから一時ファイルへのコピーに失敗: {} -> {}",
-            backup_path.display(),
-            temp_restore_path.display()
-        )
-    })?;
-    std::fs::rename(&temp_restore_path, db_path).with_context(|| {
-        format!(
-            "復元ファイルの置き換えに失敗: {} -> {}",
-            temp_restore_path.display(),
-            db_path.display()
-        )
-    })?;
+    let temp_restore_path = append_path_suffix(db_path, ".restoring");
+    if let Err(err) = std::fs::copy(backup_path, &temp_restore_path) {
+        let _ = std::fs::remove_file(&temp_restore_path);
+        return Err(err).with_context(|| {
+            format!(
+                "バックアップから一時ファイルへのコピーに失敗: {} -> {}",
+                backup_path.display(),
+                temp_restore_path.display()
+            )
+        });
+    }
+    if let Err(err) = std::fs::rename(&temp_restore_path, db_path) {
+        let _ = std::fs::remove_file(&temp_restore_path);
+        return Err(err).with_context(|| {
+            format!(
+                "復元ファイルの置き換えに失敗: {} -> {}",
+                temp_restore_path.display(),
+                db_path.display()
+            )
+        });
+    }
 
-    // (5) 再接続して PRAGMA・quick_check・user_version を検証する
-    let (reopened, _pragmas) = open_file_db(db_path)?;
+    // (5) 再接続して PRAGMA・quick_check・現行版マイグレーションを検証する
+    let (mut reopened, _pragmas) = open_file_db(db_path)?;
     let quick_check: String = reopened
         .query_row("PRAGMA quick_check;", [], |row| row.get(0))
         .context("復元後 DB の PRAGMA quick_check に失敗")?;
@@ -408,11 +448,12 @@ pub fn restore_from_backup(
         quick_check.eq_ignore_ascii_case("ok"),
         "復元後 DB の整合性チェックが ok ではありません: {quick_check}"
     );
-    let version = read_user_version(&reopened)?;
+    let version = migrate_spec_schema(&mut reopened)?;
     anyhow::ensure!(
         version == CURRENT_SCHEMA_VERSION,
         "復元後 DB のスキーマ版（{version}）が不正です"
     );
+    *current_conn = Some(reopened);
 
     Ok(pre_restore_backup)
 }
@@ -548,15 +589,23 @@ pub fn run_cli_verification() -> anyhow::Result<()> {
         backup1.display()
     );
 
-    // 5. バックアップ後にデータを変更し、安全復元で元に戻す
+    // 5. バックアップ後にデータを変更し、稼働中の接続を渡して安全復元で元に戻す
     conn.execute(
         "UPDATE cards SET title = '復元前の変更タイトル' WHERE id = ?1",
         [card_id],
     )?;
-    drop(conn);
 
-    let pre_restore = restore_from_backup(&db_path, &backup1, &backups_dir, "2026-11-30-221801")?;
-    let (reopened, _) = open_file_db(&db_path)?;
+    let mut active_conn = Some(conn);
+    let pre_restore = restore_from_backup(
+        &mut active_conn,
+        &db_path,
+        &backup1,
+        &backups_dir,
+        "2026-11-30-221801",
+    )?;
+    let reopened = active_conn
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("復元後の再接続ハンドルが返されませんでした"))?;
     let restored_title: String =
         reopened.query_row("SELECT title FROM cards WHERE id = ?1", [card_id], |row| {
             row.get(0)
@@ -571,7 +620,7 @@ pub fn run_cli_verification() -> anyhow::Result<()> {
     // 6. 7 世代ローテーション確認（合計 9 件を作って古い 2 件を落とす）
     for i in 2..=8 {
         let p = resolve_backup_path(&backups_dir, &format!("2026-11-30-22180{i}"));
-        backup_with_vacuum_into(&reopened, &p)?;
+        backup_with_vacuum_into(reopened, &p)?;
     }
     let deleted = prune_old_backups(&backups_dir, MAX_BACKUP_GENERATIONS)?;
     anyhow::ensure!(
@@ -584,7 +633,7 @@ pub fn run_cli_verification() -> anyhow::Result<()> {
         deleted.len()
     );
 
-    drop(reopened);
+    drop(active_conn);
     println!("=== Phase 0-12 SQLite 実ファイル検証完了 ===");
     Ok(())
 }
@@ -592,15 +641,19 @@ pub fn run_cli_verification() -> anyhow::Result<()> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    static TEST_TEMP_DIR_SEQ: AtomicUsize = AtomicUsize::new(1);
 
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(name: &str) -> Self {
+            let seq = TEST_TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "fuda-sqlite-test-{name}-{}-{}",
+                "fuda-sqlite-test-{name}-{}-{seq}",
                 std::process::id(),
-                crate::sleep_timer::current_unix_ms()
             ));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -1014,12 +1067,25 @@ mod tests {
         }
         let unrelated = backups_dir.join("memo.txt");
         std::fs::write(&unrelated, "keep me").unwrap();
+        // ユーザーが手動で置いた fuda-*.sqlite3 や不正連番形式は自動削除対象外とする（SPEC §8.10）
+        let manual_backup = backups_dir.join("fuda-manual.sqlite3");
+        std::fs::write(&manual_backup, "manual").unwrap();
+        let bad_seq_backup = backups_dir.join("fuda-2026-11-30-100000-01.sqlite3");
+        std::fs::write(&bad_seq_backup, "bad-seq").unwrap();
 
         let deleted = prune_old_backups(&backups_dir, MAX_BACKUP_GENERATIONS).unwrap();
         assert_eq!(deleted.len(), 2);
         assert!(
             unrelated.is_file(),
             "無関係なファイルが削除されてはいけません"
+        );
+        assert!(
+            manual_backup.is_file(),
+            "手動作成の fuda-manual.sqlite3 が削除されてはいけません"
+        );
+        assert!(
+            bad_seq_backup.is_file(),
+            "形式外の fuda-*.sqlite3 が削除されてはいけません"
         );
         assert!(!p0.exists(), "最古のバックアップは削除されるはずです");
         assert!(p2.exists(), "比較的古い衝突連番の扱いが一貫していること");
@@ -1051,18 +1117,25 @@ mod tests {
         let good_backup = resolve_backup_path(&backups_dir, "2026-11-30-120000");
         backup_with_vacuum_into(&conn, &good_backup).unwrap();
 
-        // 本体を書き換えてから閉じる
+        // 本体を書き換えた稼働中接続を保持したまま復元検証する
         conn.execute("UPDATE cards SET title = '壊す前の変更'", [])
             .unwrap();
-        drop(conn);
+        let mut active_conn = Some(conn);
 
-        // 破損ファイルやテーブル不足ファイルは復元前に必ず拒否する
+        // 破損ファイル・テーブル不足・未初期化(v0)・将来版(v99) は事前拒否し、既存接続は無傷のまま残る
         let corrupt_file = backups_dir.join("corrupt.sqlite3");
         std::fs::write(&corrupt_file, b"not a sqlite file").unwrap();
         assert!(
-            restore_from_backup(&db_path, &corrupt_file, &backups_dir, "2026-11-30-120001")
-                .is_err()
+            restore_from_backup(
+                &mut active_conn,
+                &db_path,
+                &corrupt_file,
+                &backups_dir,
+                "2026-11-30-120001"
+            )
+            .is_err()
         );
+        assert!(active_conn.is_some(), "事前拒否時は既存接続を閉じないこと");
 
         let empty_schema_db = backups_dir.join("empty.sqlite3");
         {
@@ -1073,6 +1146,7 @@ mod tests {
         }
         assert!(
             restore_from_backup(
+                &mut active_conn,
                 &db_path,
                 &empty_schema_db,
                 &backups_dir,
@@ -1081,12 +1155,53 @@ mod tests {
             .is_err()
         );
 
-        // 正常バックアップからの復元が成功し、復元前バックアップも残る
-        let pre_restore =
-            restore_from_backup(&db_path, &good_backup, &backups_dir, "2026-11-30-120003").unwrap();
+        let v0_db = backups_dir.join("v0.sqlite3");
+        {
+            let (mut c, _) = open_file_db(&v0_db).unwrap();
+            migrate_spec_schema(&mut c).unwrap();
+            c.execute_batch("PRAGMA user_version = 0;").unwrap();
+        }
+        assert!(
+            restore_from_backup(
+                &mut active_conn,
+                &db_path,
+                &v0_db,
+                &backups_dir,
+                "2026-11-30-120003"
+            )
+            .is_err()
+        );
+
+        let future_db = backups_dir.join("future.sqlite3");
+        {
+            let (mut c, _) = open_file_db(&future_db).unwrap();
+            migrate_spec_schema(&mut c).unwrap();
+            c.execute_batch("PRAGMA user_version = 99;").unwrap();
+        }
+        assert!(
+            restore_from_backup(
+                &mut active_conn,
+                &db_path,
+                &future_db,
+                &backups_dir,
+                "2026-11-30-120004"
+            )
+            .is_err()
+        );
+        assert!(active_conn.is_some());
+
+        // 正常バックアップからの復元が成功し、新しい接続と復元前バックアップが返る
+        let pre_restore = restore_from_backup(
+            &mut active_conn,
+            &db_path,
+            &good_backup,
+            &backups_dir,
+            "2026-11-30-120005",
+        )
+        .unwrap();
         assert!(pre_restore.is_file());
 
-        let (reopened, _) = open_file_db(&db_path).unwrap();
+        let reopened = active_conn.as_ref().unwrap();
         let title: String = reopened
             .query_row("SELECT title FROM cards", [], |r| r.get(0))
             .unwrap();

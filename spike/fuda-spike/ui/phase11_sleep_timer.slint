@@ -2,11 +2,12 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
-// 操作用の文字付きボタン（最小 44×44px・3px フォーカス枠・主ボタン明示表示）
+// 操作用の文字付きボタン（最小 44×44px・3px フォーカス枠・主ボタン明示表示・選択状態は下線＋太字＋a11y属性で区別）
 component SleepTimerActionButton inherits FocusScope {
     in property <string> label;
     in property <string> accessible-name: "";
     in property <bool> primary: false;
+    in property <bool> checkable: false;
     in property <bool> selected: false;
     callback clicked();
 
@@ -15,6 +16,8 @@ component SleepTimerActionButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
     accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -47,12 +50,21 @@ component SleepTimerActionButton inherits FocusScope {
             Text {
                 text: root.label;
                 font-size: Theme.font-small;
-                font-weight: 700;
+                font-weight: (root.primary || root.selected) ? 700 : 400;
                 color: root.primary ? Theme.on-accent : Theme.text;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 line-height-factor: Theme.line-height;
             }
+        }
+
+        // 選択中の下線インジケータ（色だけに頼らず現在選択中を示す）
+        if root.checkable && root.selected: Rectangle {
+            x: Theme.space-2;
+            y: parent.height - Theme.focus-width - Theme.indicator-height - Theme.border-width;
+            width: parent.width - Theme.space-2 * 2;
+            height: Theme.indicator-height;
+            background: Theme.accent;
         }
 
         touch := TouchArea {
@@ -235,6 +247,7 @@ export component Phase11SleepTimerView inherits Rectangle {
                         SleepTimerActionButton {
                             label: @tr("周期: 5秒（確認用）");
                             accessible-name: @tr("確認用タイマーの周期を5秒にする");
+                            checkable: true;
                             selected: root.interval-index == 0;
                             clicked => {
                                 root.set-interval(0);
@@ -244,6 +257,7 @@ export component Phase11SleepTimerView inherits Rectangle {
                         SleepTimerActionButton {
                             label: @tr("周期: 10秒");
                             accessible-name: @tr("確認用タイマーの周期を10秒にする");
+                            checkable: true;
                             selected: root.interval-index == 1;
                             clicked => {
                                 root.set-interval(1);
@@ -253,6 +267,7 @@ export component Phase11SleepTimerView inherits Rectangle {
                         SleepTimerActionButton {
                             label: @tr("周期: 30秒（本番と同じ）");
                             accessible-name: @tr("確認用タイマーの周期を本番と同じ30秒にする");
+                            checkable: true;
                             selected: root.interval-index == 2;
                             clicked => {
                                 root.set-interval(2);
@@ -269,6 +284,7 @@ export component Phase11SleepTimerView inherits Rectangle {
                         SleepTimerActionButton {
                             label: @tr("スリープ判定: 15秒（短時間確認用）");
                             accessible-name: @tr("スリープ判定のしきい値を15秒にする");
+                            checkable: true;
                             selected: root.threshold-index == 0;
                             clicked => {
                                 root.set-threshold(0);
@@ -278,6 +294,7 @@ export component Phase11SleepTimerView inherits Rectangle {
                         SleepTimerActionButton {
                             label: @tr("スリープ判定: 2分（SPEC §8.8 本番基準）");
                             accessible-name: @tr("スリープ判定のしきい値をSPEC 8.8の2分にする");
+                            checkable: true;
                             selected: root.threshold-index == 1;
                             clicked => {
                                 root.set-threshold(1);
@@ -311,6 +328,7 @@ export component Phase11SleepTimerView inherits Rectangle {
                         if root.supports-os-wake-notification: SleepTimerActionButton {
                             label: root.immediate-check-on-wake ? @tr("OS復帰時の即時チェック: オン") : @tr("OS復帰時の即時チェック: オフ");
                             accessible-name: @tr("OSのスリープ復帰通知を受けた瞬間に即時チェックする設定を切り替える");
+                            checkable: true;
                             selected: root.immediate-check-on-wake;
                             clicked => {
                                 root.toggle-immediate-wake();

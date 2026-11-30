@@ -2547,6 +2547,7 @@ fn main() -> anyhow::Result<()> {
     {
         let main_weak = ui.as_weak();
         let sleep_timer_state = Rc::clone(&sleep_timer_state);
+        let sleep_probe_timer = Rc::clone(&sleep_probe_timer);
         ui.on_sleep_reset(move || {
             let (log, snapshot) = {
                 let mut st = sleep_timer_state.borrow_mut();
@@ -2554,6 +2555,9 @@ fn main() -> anyhow::Result<()> {
                 (log, st.snapshot())
             };
             println!("{log}");
+            if snapshot.running {
+                sleep_probe_timer.restart();
+            }
             if let Some(main_ui) = main_weak.upgrade() {
                 sync_sleep_timer_view(&main_ui, &snapshot);
             }

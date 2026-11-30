@@ -226,7 +226,6 @@ pub struct SleepTimerSpikeState {
     threshold_mode: SleepThresholdMode,
     immediate_check_on_wake: bool,
     os_wake_observer_summary: String,
-    started_wall_secs: i64,
     last_checked_wall_ms: i64,
     last_checked_mono: Instant,
     last_raw_tick_wall_ms: Option<i64>,
@@ -268,7 +267,6 @@ impl SleepTimerSpikeState {
             threshold_mode: SleepThresholdMode::Short15s,
             immediate_check_on_wake: false,
             os_wake_observer_summary: os_wake_observer_summary.into(),
-            started_wall_secs: now_wall_ms / 1000,
             last_checked_wall_ms: now_wall_ms,
             last_checked_mono: now_mono,
             last_raw_tick_wall_ms: None,
@@ -725,7 +723,6 @@ impl SleepTimerSpikeState {
     /// UI へ反映するためのスナップショットを生成する
     pub fn snapshot(&self) -> SleepTimerViewSnapshot {
         let log_text = self.logs.iter().cloned().collect::<Vec<_>>().join("\n");
-        let _ = self.started_wall_secs;
         SleepTimerViewSnapshot {
             running: self.running,
             interval: self.interval,
