@@ -7,6 +7,7 @@ component OsNotifyActionButton inherits FocusScope {
     in property <string> label;
     in property <string> accessible-name: "";
     in property <bool> primary: false;
+    in property <bool> checkable: false;
     in property <bool> selected: false;
     callback clicked();
 
@@ -15,6 +16,8 @@ component OsNotifyActionButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
     accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -226,6 +229,7 @@ export component Phase09OsNotifyView inherits Rectangle {
                         OsNotifyActionButton {
                             label: root.os-notify-enabled ? @tr("パソコンの通知にも出す: オン") : @tr("パソコンの通知にも出す: オフ");
                             accessible-name: @tr("パソコンの通知にも出す設定を切り替える");
+                            checkable: true;
                             selected: root.os-notify-enabled;
                             clicked => {
                                 root.toggle-enabled();

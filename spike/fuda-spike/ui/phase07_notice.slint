@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 component NoticeTestButton inherits FocusScope {
     in property <string> label;
     in property <string> accessible-name: "";
+    in property <bool> checkable: false;
     in property <bool> selected: false;
     in property <bool> primary: false;
     callback clicked();
@@ -15,7 +16,8 @@ component NoticeTestButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
     accessible-enabled: root.enabled;
-    accessible-checked: root.selected;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -163,6 +165,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("右上（既定）");
+                            checkable: true;
                             selected: root.notice-corner == 0;
                             clicked => {
                                 root.set-notice-corner(0);
@@ -171,6 +174,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("右下");
+                            checkable: true;
                             selected: root.notice-corner == 1;
                             clicked => {
                                 root.set-notice-corner(1);
@@ -179,6 +183,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("左上");
+                            checkable: true;
                             selected: root.notice-corner == 2;
                             clicked => {
                                 root.set-notice-corner(2);
@@ -187,6 +192,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("左下");
+                            checkable: true;
                             selected: root.notice-corner == 3;
                             clicked => {
                                 root.set-notice-corner(3);
@@ -209,6 +215,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("標準（16px）");
+                            checkable: true;
                             selected: Theme.font-base == 16px;
                             clicked => {
                                 root.set-font-base(16px);
@@ -217,6 +224,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("大（18px）");
+                            checkable: true;
                             selected: Theme.font-base == 18px;
                             clicked => {
                                 root.set-font-base(18px);
@@ -225,6 +233,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("特大（22px）");
+                            checkable: true;
                             selected: Theme.font-base == 22px;
                             clicked => {
                                 root.set-font-base(22px);
@@ -233,6 +242,7 @@ export component Phase07NoticeView inherits Rectangle {
 
                         NoticeTestButton {
                             label: @tr("最大（26px）");
+                            checkable: true;
                             selected: Theme.font-base == 26px;
                             clicked => {
                                 root.set-font-base(26px);

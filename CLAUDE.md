@@ -79,14 +79,16 @@ cargo deny check                                        # ライセンス・脆�
 # 画面を見ながら .slint を直す（ライブプレビュー）
 SLINT_LIVE_PREVIEW=1 cargo run -p fuda-app --features dev-preview
 
-# 動いているアプリを AI から調べる（Slint の MCP サーバー）
+# 動いているアプリを AI から調べる（Slint の MCP サーバー。開発専用・リリースビルドには入れない）
+# SLINT_EMIT_DEBUG_INFO=1 はビルド時に要素 ID・型名・要素ツリー内省を有効化（slint-build が自動再ビルド）
+# SLINT_MCP_PORT は実行時のみ参照され、未設定なら起動しない（認証なしのため SLINT_MCP_HOST は既定 127.0.0.1 のままにし、0.0.0.0 等へ公開しない）
 SLINT_EMIT_DEBUG_INFO=1 SLINT_MCP_PORT=9315 cargo run -p fuda-app --features dev-mcp
 
 # 知らせを手で試すとき（時計をずらす。dev-clock のときだけ効く）
 FUDA_FAKE_NOW="2026-11-19 09:29" cargo run -p fuda-app --features dev-clock
 ```
 
-`crates/fuda-app/Cargo.toml` に次を書いておく:
+`crates/fuda-app/Cargo.toml` に次を書いておく（いずれも開発専用。リリースビルドでは `--all-features` を使わず、これらを含めない）:
 
 ```toml
 [features]
@@ -95,7 +97,10 @@ dev-mcp = ["slint/mcp"]
 dev-clock = []   # FUDA_FAKE_NOW を読む Clock を使う。リリースのビルドには入れない
 ```
 
-Windows の PowerShell では環境変数を `$env:SLINT_MCP_PORT=9315; cargo run ...` のように書く。
+Windows の PowerShell では `$env:...` が同じセッションに残り続けて後続ビルド・起動へ影響するため、終了後に消す:
+```powershell
+try { $env:SLINT_EMIT_DEBUG_INFO=1; $env:SLINT_MCP_PORT=9315; cargo run -p fuda-app --features dev-mcp } finally { Remove-Item Env:SLINT_EMIT_DEBUG_INFO, Env:SLINT_MCP_PORT -ErrorAction SilentlyContinue }
+```
 
 ---
 
@@ -107,11 +112,14 @@ Windows の PowerShell では環境変数を `$env:SLINT_MCP_PORT=9315; cargo ru
   /plugin install slint@slint
   ```
 - **Slint の MCP サーバー**（動いているアプリの要素ツリー、アクセシビリティ情報、スクリーンショット、クリック・入力）:
-  上の `dev-mcp` で起動してから、
+  上の `dev-mcp` で起動し、**最初のウィンドウが表示されて stderr に `Slint MCP server listening on http://127.0.0.1:9315/mcp` が出たあと** に接続する（Streamable HTTP、`POST http://127.0.0.1:9315/mcp`）。Claude Code から登録する場合:
   ```sh
-  claude mcp add --transport http slint-app http://localhost:9315/mcp
+  claude mcp add --transport http slint-app http://127.0.0.1:9315/mcp
   ```
-- 機能名や環境変数は Slint の版で変わることがあります。Phase 0（ROADMAP 0-14）で動くことを確かめ、違っていたら **この節を直してから** 先へ進みます。
+  （`localhost` は環境によって IPv6 `::1` を優先して接続失敗することがあるため、IPv4 の `127.0.0.1` を推奨。他の MCP クライアントからも同じ URL で接続できる。認証なしのため `127.0.0.1` 以外へ公開しない。）
+- **Slint 1.19.0 MCP 利用時の注意**:
+  - `query_element_descendants` は内部で最初から子孫再帰（`query_descendants()`）で始まるため、サーバー側説明文と異なり `queryStack` 先頭に `{"matchDescendants": true}` を入れずフィルタ条件（`[{"matchElementAccessibleRole": "Button"}]` 等）だけを渡す（先頭に入れると直下の子要素が漏れ、深さ分だけ重複ハンドルが返る）。
+  - `dev-mcp = ["slint/mcp"]`、`SLINT_EMIT_DEBUG_INFO=1`、`SLINT_MCP_PORT=9315`、`http://127.0.0.1:9315/mcp` の構成は Slint 1.19.0（Phase 0-14）で Streamable HTTP クライアントにより実機確認済み（`claude` CLI 未導入環境のため Claude Code 本体からの接続は導入環境で別途確認）。`dev-mcp` は開発専用であり、リリースビルドには含めない。
 
 ---
 
@@ -158,7 +166,7 @@ spike/                  # Phase 0 の試しのコード（あとで消してよ�
 - 色・余白・文字の大きさは `ui/theme.slint` の `Theme` からだけ取る。**数値や色を直接書かない**。知らせの窓も同じ `Theme` を使う。
 - 文字の大きさは `Theme.font-base` からの倍数で決める（「最大」26px で崩れないように）。
 - 画面の文字はすべて `@tr("...")`（日本語のまま）。
-- 操作できる要素には必ず `accessible-role` と `accessible-label` を付ける。
+- 操作できる要素には必ず `accessible-role` と `accessible-label` を付ける。`FocusScope` 等の自作部品では Slint が自動付与しないため `accessible-enabled: root.enabled;` と `accessible-action-default`（選択状態を持つ部品は `accessible-checkable` / `accessible-checked` も）を必ず明記する。
 - 変更のあとは「操作 → core → 今の画面のモデルを DB から作り直す」。部分更新の工夫は、遅いと測れたときだけ。
 - パソコンの通知が失敗しても、知らせの窓は必ず出す（通知の失敗はログだけ）。
 

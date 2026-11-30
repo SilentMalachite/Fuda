@@ -114,6 +114,7 @@ component BoardCardItem inherits FocusScope {
     preferred-height: card_layout.preferred-height;
     accessible-role: list-item;
     accessible-label: @tr("{}（{}）", root.card.title, root.card.meta);
+    accessible-enabled: root.enabled;
 
     key-pressed(event) => {
         if (event.modifiers.control || event.modifiers.meta) {

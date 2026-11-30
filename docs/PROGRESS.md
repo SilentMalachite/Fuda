@@ -3,25 +3,28 @@
 > セッションの始めに、まずこのファイルを読む。作業の区切りごとに書き直す。
 > 途中で止まっても、次の人（次のセッションの AI も）がこのファイルだけで続きを始められるように書く。
 
-最終更新: 2026-11-30
+最終更新: 2026-12-01
 
 ## いまの状態（1行）
 
-Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプト `tools/update_holidays_jp.py` と `data/holidays_jp.csv`［1955年〜2027年・1,067 件］生成）完了。次は Phase 0-14（Slint の MCP サーバーを有効にして接続・要素ツリー・アクセシビリティ情報・スクリーンショット取得確認）。
+Phase 0-14（Slint 1.19.0 組み込み MCP サーバーの有効化・Streamable HTTP 接続・要素ツリー／アクセシビリティ情報／スクリーンショット取得／UI 操作の実機確認および `CLAUDE.md` 更新）完了。次は Phase 0-15（Slint のテスト用バックエンドでボタンを押して結果を確かめる UI テスト方式の調査）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-14（Slint の MCP サーバーを有効にして接続し、要素ツリー・アクセシビリティ情報・スクリーンショットが取れるか確認し、必要なら `CLAUDE.md`「Slint 用の道具」を更新する）を実施する。
+ROADMAP Phase 0-15（Slint のテスト用バックエンドで、ボタンを押して結果を確かめるテストが書けるか調べる）を実施する。
 
 ## 最後にやったこと
 
-- Phase 0-13 再レビューの Low 2 件・細かな点を `tools/update_holidays_jp.py`・`tools/test_update_holidays_jp.py` へ反映した:
-  - 未知 `--encoding` 指定時の `LookupError` を `HolidayCsvError` へ変換し、`main()` で `http.client.HTTPException`（`IncompleteRead` 等）も捕捉。
-  - `write_utf8_atomic` に `flush`＋`os.fsync` と `os.chmod(0o644)` を追加し、`data/holidays_jp.csv` のローカル権限も `0644` へ統一。
-  - `_HttpsOnlyRedirectHandler` のリダイレクト拒否時に応答 `fp` を明示的にクローズするよう修正し、ユニットテストを追加。
-- 2 通りの `unittest` 実行経路（全 6 件 PASS）と `--encoding no-such-codec` の安全終了を確認。
+- `fuda-spike` を `SLINT_EMIT_DEBUG_INFO=1` と `--features dev-mcp`（`slint/mcp`）でオフラインビルドし、`SLINT_MCP_PORT=9315`（`SLINT_MCP_HOST=127.0.0.1`）を付けて実機起動した。
+- `claude` CLI 未導入環境のため Python HTTP JSON-RPC 2.0 クライアントから `POST http://127.0.0.1:9315/mcp`（Streamable HTTP）へ接続し、`initialize`・`notifications/initialized`・`tools/list`（18 ツール）を確認した。
+- Phase 0-14 レビュー指摘 5 点を反映し、以下を実施・再確認した:
+  - スパイク UI 9 ファイル（`main.slint`・`phase03`〜`phase10`）の自作操作部品へ `accessible-enabled: root.enabled;` および選択部品の `accessible-checkable` / `accessible-checked` を統一。
+  - `query_element_descendants` を先頭 `matchDescendants` なしで再実行し、`SpikeWindow` の 11 タブ・16 ボタンおよび `NoticeWindow` の 3 ボタンが重複ゼロで一致し、`accessibleEnabled: true`・`accessibleCheckable: true` と PNG スクリーンショット（メイン 960×760・知らせ窓 424×320）が取得できることを確認。
+  - `CLAUDE.md`・`docs/ROADMAP.md`・`docs/PROGRESS.md` に `query_element_descendants` の罠、自作部品の a11y 必須属性、PowerShell 環境変数の後片付け、初回ウィンドウ表示後の接続タイミング、`claude` CLI 代替検証の事実、および `SLINT_MCP_HOST` ループバック限定・`--all-features` 回避を追記。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-01 Phase 0-14（Slint 1.19.0 MCP サーバーの接続仕様・罠・自作部品 a11y 契約）: `dev-mcp = ["slint/mcp"]` は開発専用（リリースビルドでは `--all-features` を使わず含めない）とし、ビルド時 `SLINT_EMIT_DEBUG_INFO=1`（`slint-build` が自動再ビルド）＋実行時 `SLINT_MCP_PORT=9315` で Streamable HTTP `http://127.0.0.1:9315/mcp` を使う（`localhost` は IPv6 `::1` 優先で失敗しうるため `127.0.0.1` 推奨、認証なしのため `SLINT_MCP_HOST` を `0.0.0.0` 等へ公開禁止、PowerShell では `try ... finally { Remove-Item ... }` で環境変数残留を防ぐ）。MCP サーバーは `set_window_shown_hook` により最初のウィンドウが `show()` されて `Slint MCP server listening on ...` が出たあとにポートを開く（HTTP 実装は `GET /mcp` に `404` 返却・`Transfer-Encoding: chunked` 非対応）。また Slint 1.19.0 の `query_element_descendants` は内部で最初から `query_descendants()`（子孫再帰）で始まるため、サーバー説明文と異なり `queryStack` 先頭に `{"matchDescendants": true}` を入れずフィルタ条件のみ渡す（入れると直下の子が漏れ深さ分だけ重複する）。さらに Slint は `TextInput` 以外に `accessible-enabled` を自動付与しないため、本番 `fuda-app` の自作操作部品（`FocusScope` 等）では `accessible-role`・`accessible-label`・`accessible-enabled: root.enabled;`・`accessible-action-default`（選択部品は `accessible-checkable` / `accessible-checked` も）を必須とする。`BackendSelector` は `SLINT_BACKEND=headless` 非対応（`create_backend()` 経路のみ対応）かつ `SystemTrayIcon` は macOS で AppKit 依存のため、MCP 実機検証は通常デスクトップの `winit`＋FemtoVG OpenGL バックエンドで行う。
 
 - 2026-11-30 Phase 0-13（祝日 CSV 変換方式と `data/holidays_jp.csv` 形式の確定）: 変換スクリプト `tools/update_holidays_jp.py` は Python 3 標準ライブラリのみで実装し、`--input`（オフライン変換）と `--fetch`（内閣府公式 CSV 取得）の両方を提供する。出力 `data/holidays_jp.csv` は UTF-8・BOM なし・LF 改行・ヘッダなし・厳密昇順の `YYYY-MM-DD,名前` 形式（現時点で 1955年〜2027年・1,067 件）とし、`fuda-core` から `include_str!` でオフライン読み込みする。変換時は 4 桁年（`1948` 年以降）・ヘッダ 2 列・収録年の連続性（歯抜けなし）を検証し、`flush`/`fsync`＋`0o644` のアトミック書き込みを行う。`--fetch` は初期 URL・リダイレクト先とも `https://` に固定＋5 MB 上限とし、macOS の Python.org 版 Python で OpenSSL の CA 証明書検証エラーが出た場合のみ、証明書検証を無効化せず OS 標準 `curl` へフォールバックする。
 
@@ -91,6 +94,7 @@ ROADMAP Phase 0-14（Slint の MCP サーバーを有効にして接続し、要
 ## わかっている問題
 
 - エージェントのサンドボックス内で通常の `/Users/hiro/.cargo/bin/cargo` を実行すると、`~/.cargo/bin/rustup-init` の削除試行エラー（`Operation not permitted`）や、間接依存 `convert_case 0.10.0` に同梱された `rust-toolchain.toml`（`channel = "1.83.0"`）への `rustup` 同期エラーが発生する。回避策としてツールチェーン直下（`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`）を `PATH` の先頭に置いて実行している。
+- `0-14`（Claude Code 本体［`claude mcp add`］からの接続確認）は現環境に `claude` CLI が未導入のため未実施（Python HTTP JSON-RPC クライアントによる Streamable HTTP 接続・全ツール動作は実機確認済み）。
 - `0-11`（Windows での実機スリープ復帰挙動確認）は未確認。
 - `0-10`（Windows での `HKCU\...\Run`・`StartupApproved\Run` 実機確認）は未確認。
 - `0-9`（Windows での `notify-rust` 無音トースト・AppUserModelID 登録確認）は未確認。

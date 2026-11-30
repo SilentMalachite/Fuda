@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 component TrayActionButton inherits FocusScope {
     in property <string> label;
     in property <string> accessible-name: "";
+    in property <bool> checkable: false;
     in property <bool> selected: false;
     in property <bool> primary: false;
     callback clicked();
@@ -15,7 +16,8 @@ component TrayActionButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
     accessible-enabled: root.enabled;
-    accessible-checked: root.selected;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -170,6 +172,7 @@ export component Phase08TrayView inherits Rectangle {
 
                         TrayActionButton {
                             label: @tr("うしろで動き続ける（既定）");
+                            checkable: true;
                             selected: root.close-behavior == 0;
                             clicked => {
                                 root.set-close-behavior(0);
@@ -178,6 +181,7 @@ export component Phase08TrayView inherits Rectangle {
 
                         TrayActionButton {
                             label: @tr("fuda を終わる");
+                            checkable: true;
                             selected: root.close-behavior == 1;
                             clicked => {
                                 root.set-close-behavior(1);
@@ -186,6 +190,7 @@ export component Phase08TrayView inherits Rectangle {
 
                         TrayActionButton {
                             label: root.tray-visible ? @tr("トレイに表示中（隠す）") : @tr("トレイ非表示（表示する）");
+                            checkable: true;
                             selected: root.tray-visible;
                             clicked => {
                                 root.toggle-tray-visible();
@@ -244,6 +249,7 @@ export component Phase08TrayView inherits Rectangle {
 
                         TrayActionButton {
                             label: root.timer-running ? @tr("背景 Timer: 実行中（停止する）") : @tr("背景 Timer: 停止中（再開する）");
+                            checkable: true;
                             selected: root.timer-running;
                             clicked => {
                                 root.toggle-bg-timer();

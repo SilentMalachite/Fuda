@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 component PickerActionButton inherits FocusScope {
     in property <string> label;
     in property <string> accessible-name: "";
+    in property <bool> checkable: false;
     in property <bool> selected: false;
     in property <bool> primary: false;
     callback clicked();
@@ -15,7 +16,8 @@ component PickerActionButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
     accessible-enabled: root.enabled;
-    accessible-checked: root.selected;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -227,6 +229,7 @@ export component Phase06DateTimeView inherits Rectangle {
                         PickerActionButton {
                             label: @tr("なし");
                             accessible-name: @tr("日付をなしにする");
+                            checkable: true;
                             selected: !root.has-date;
                             clicked => {
                                 root.select-date-preset(3);
@@ -279,6 +282,7 @@ export component Phase06DateTimeView inherits Rectangle {
 
                         PickerActionButton {
                             label: @tr("24時間表示（既定）");
+                            checkable: true;
                             selected: root.use-24-hour-format;
                             clicked => {
                                 root.set-use-24-hour-format(true);
@@ -287,6 +291,7 @@ export component Phase06DateTimeView inherits Rectangle {
 
                         PickerActionButton {
                             label: @tr("12時間表示（比較用）");
+                            checkable: true;
                             selected: !root.use-24-hour-format;
                             clicked => {
                                 root.set-use-24-hour-format(false);
@@ -330,6 +335,7 @@ export component Phase06DateTimeView inherits Rectangle {
                             label: @tr("終日");
                             accessible-name: @tr("時刻を消して終日にする");
                             enabled: root.has-date;
+                            checkable: true;
                             selected: root.has-date && !root.has-time;
                             clicked => {
                                 root.select-time-preset(2);

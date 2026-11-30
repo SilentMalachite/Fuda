@@ -27,13 +27,17 @@ component TabButton inherits FocusScope {
     min-width: Theme.tab-min-width;
     accessible-role: tab;
     accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => {
-        root.clicked();
+        if (root.enabled) {
+            root.clicked();
+        }
     }
 
     key-pressed(event) => {
-        if (event.text == Key.Return || event.text == " ") {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
             root.clicked();
             return EventResult.accept;
         }

@@ -47,7 +47,7 @@
 ### データと道具
 - [x] 0-12 SQLite: 接続、PRAGMA、`user_version` でのマイグレーション、`VACUUM INTO` でのバックアップ。SPEC §8.3 のスキーマがそのまま通るか。（`rusqlite 0.43.0` / SQLite 3.54.1 で確認済み。SPEC §8.3 `0001_init.sql` が一字一句そのまま通り、`WAL` / `foreign_keys = ON` / `synchronous = NORMAL` / `busy_timeout = 3000`、`PRAGMA user_version` 1 トランザクション管理（ロールバック・将来版拒否）、`VACUUM INTO ?1` パラメータバインド、同秒連番・7 世代ローテーション・5 段階安全復元を `--check-sqlite` と単体テスト 8 件で確認）。
 - [x] 0-13 内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプト（`tools/`）。（`tools/update_holidays_jp.py` と `tools/test_update_holidays_jp.py` を標準ライブラリのみで実装し、内閣府公式 CSV から `data/holidays_jp.csv`［UTF-8・LF・BOMなし・ヘッダなし・`YYYY-MM-DD,名前`、1955年〜2027年 1,067 件、`2026-11-23,勤労感謝の日` 確認済み］を生成。Python 側 OpenSSL 証明書検証失敗時の OS 標準 `curl` フォールバック・ユニットテスト 6 件・README 更新手順・出典記載まで完了）。
-- [ ] 0-14 Slint の MCP サーバーを有効にして、Claude Code からつなぐ。要素ツリー・アクセシビリティ情報・スクリーンショットが取れるか。（`CLAUDE.md`「Slint 用の道具」）
+- [x] 0-14 Slint の MCP サーバーを有効にして、Claude Code からつなぐ。要素ツリー・アクセシビリティ情報・スクリーンショットが取れるか。（`CLAUDE.md`「Slint 用の道具」）（Slint 1.19.0 `dev-mcp`［`slint/mcp`］＋`SLINT_EMIT_DEBUG_INFO=1`＋`SLINT_MCP_PORT=9315` で `http://127.0.0.1:9315/mcp`［Streamable HTTP］へ接続し、18 ツール一覧・メイン窓＋知らせの窓の 2 ウィンドウの要素ツリー・日本語アクセシビリティ情報・PNG スクリーンショット取得・アクセシビリティアクションによるタブ切替と知らせ表示を確認、`query_element_descendants` の先頭 `matchDescendants` 二重適用罠およびスパイク UI の `accessible-enabled` / `accessible-checkable` 統一・`CLAUDE.md` 更新まで完了。なお `claude` CLI 未導入環境のため HTTP JSON-RPC クライアントで代替検証済み・Claude Code 本体からの接続は導入環境で別途確認）
 - [ ] 0-15 Slint のテスト用バックエンドで、ボタンを押して結果を確かめるテストが書けるか調べる。
 - [ ] 0-16 結果を `docs/spike-report.md` に書く。項目ごとに「できた／できない／回避策」。
 

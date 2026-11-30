@@ -11,12 +11,15 @@ component ActionButton inherits FocusScope {
     min-width: Theme.action-min-width;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.clicked();
+        if (root.enabled) {
+            root.clicked();
+        }
     }
 
     key-pressed(event) => {
-        if (event.text == Key.Return || event.text == " ") {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
             root.clicked();
             return EventResult.accept;
         }

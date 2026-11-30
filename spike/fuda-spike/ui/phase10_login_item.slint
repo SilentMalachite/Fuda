@@ -7,6 +7,7 @@ component LoginItemActionButton inherits FocusScope {
     in property <string> label;
     in property <string> accessible-name: "";
     in property <bool> primary: false;
+    in property <bool> checkable: false;
     in property <bool> selected: false;
     callback clicked();
 
@@ -15,6 +16,8 @@ component LoginItemActionButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
     accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -222,6 +225,7 @@ export component Phase10LoginItemView inherits Rectangle {
                         LoginItemActionButton {
                             label: @tr("方式: LaunchAgent (plist)");
                             accessible-name: @tr("macOS の LaunchAgent plist 方式を選択する");
+                            checkable: true;
                             selected: root.mode-index == 0;
                             clicked => {
                                 root.set-mode(0);
@@ -231,6 +235,7 @@ export component Phase10LoginItemView inherits Rectangle {
                         LoginItemActionButton {
                             label: @tr("方式: SMAppService (macOS 13+ 公式)");
                             accessible-name: @tr("macOS 13 以降の SMAppService 方式を選択する");
+                            checkable: true;
                             selected: root.mode-index == 1;
                             clicked => {
                                 root.set-mode(1);
@@ -321,6 +326,7 @@ export component Phase10LoginItemView inherits Rectangle {
                                 LoginItemActionButton {
                                     label: @tr("パソコンの起動時にも動かす");
                                     accessible-name: @tr("状態バーの案内からパソコンの起動時にも動かすをオンにする");
+                                    checkable: true;
                                     selected: root.current-enabled;
                                     clicked => {
                                         root.enable-from-banner();
