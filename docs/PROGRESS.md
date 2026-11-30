@@ -7,20 +7,21 @@
 
 ## いまの状態（1行）
 
-Phase 0-12（SQLite: 接続・PRAGMA・`user_version` マイグレーション・`VACUUM INTO ?1` バックアップ・SPEC §8.3 スキーマ検証）完了。次は Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプト）。
+Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプト `tools/update_holidays_jp.py` と `data/holidays_jp.csv`［1955年〜2027年・1,067 件］生成）完了。次は Phase 0-14（Slint の MCP サーバーを有効にして接続・要素ツリー・アクセシビリティ情報・スクリーンショット取得確認）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-13（内閣府の祝日 CSV を UTF-8 の `data/holidays_jp.csv` に直すスクリプトを `tools/` に作る）を実装・確認する。
+ROADMAP Phase 0-14（Slint の MCP サーバーを有効にして接続し、要素ツリー・アクセシビリティ情報・スクリーンショットが取れるか確認し、必要なら `CLAUDE.md`「Slint 用の道具」を更新する）を実施する。
 
 ## 最後にやったこと
 
-- Phase 0-11・0-12 のコードレビュー指摘事項を `spike/fuda-spike` へ反映した:
-  - `sqlite_spike.rs`: 復元時の既存接続受け渡し（`&mut Option<Connection>` による確実なクローズ＆事前拒否時の接続保持）、`OsString` 連結による非 UTF-8 パス対応 `-wal`/`-shm`/`.restoring` 操作、`YYYY-MM-DD-HHMMSS`（＋正の整数連番）厳格一致による自動バックアップ保護、`inspect_backup_file` の過去版許可（`1..=CURRENT_SCHEMA_VERSION`）＋復元後マイグレーション、およびテスト用 `TempDir` の `AtomicUsize` 連番化を実装。
-  - `phase11_sleep_timer.slint` / `sleep_timer.rs` / `main.rs`: 選択系ボタンへ `accessible-checkable`・`accessible-checked`・選択中下線インジケータ・ウェイト差別化を追加し、未使用フィールド `started_wall_secs` の削除とリセット時の `sleep_probe_timer.restart()` 同期を反映。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`--check-sqlite`・`--check-sleep-timer` 自己診断、`cargo test --workspace`（全 65 件 PASS）を確認。
+- `tools/update_holidays_jp.py`（Python 3 標準ライブラリのみ・外部依存ゼロ）と `tools/test_update_holidays_jp.py`（6 件のユニットテスト）を作成し、CP932（Shift_JIS 系）/ UTF-8 BOM 入力・ヘッダ検証・実在日付検証・重複拒否・カンマ混入拒否・一時ファイル経由のアトミック UTF-8/LF 書き込みを実装。
+- macOS Python.org 版 Python 3.13 で `www8.cao.go.jp` への HTTPS 接続時に `SSLCertVerificationError` になることを実機で確認し、TLS 検証を一切緩めずに OS 標準の `curl`（システム証明書ストア検証）へフォールバックする経路を実装・実機疎通（`--fetch --dry-run`）を確認。
+- 内閣府公式 CSV から `data/holidays_jp.csv`（1955年〜2027年、1,067 件、`2026-11-23,勤労感謝の日` 収録）を生成し、`README.ja.md` / `README.md` に年 1 回の更新手順と出典を追記。`python3 -m unittest discover -s tools -p "test_*.py" -v`（全 6 件 PASS）を確認し、`docs/ROADMAP.md` の `0-13` を `[x]` へ更新。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-13（祝日 CSV 変換方式と `data/holidays_jp.csv` 形式の確定）: 変換スクリプト `tools/update_holidays_jp.py` は Python 3 標準ライブラリのみで実装し、`--input`（オフライン変換）と `--fetch`（内閣府公式 CSV 取得）の両方を提供する。出力 `data/holidays_jp.csv` は UTF-8・BOM なし・LF 改行・ヘッダなし・厳密昇順の `YYYY-MM-DD,名前` 形式（現時点で 1955年〜2027年・1,067 件）とし、`fuda-core` から `include_str!` でオフライン読み込みする。macOS の Python.org 版 Python で OpenSSL の CA 証明書検証エラーが出た場合のみ、証明書検証を無効化せず OS 標準 `curl`（`https://` 限定）へフォールバックする。
 
 - 2026-11-30 Phase 0-11・0-12 レビュー反映（本番移植時の安全契約の確定）: バックアップ復元関数は稼働中の接続を `&mut Option<Connection>` で受け取って復元前バックアップ後に確実ドロップする形とし（Windows `ERROR_SHARING_VIOLATION` 回避）、`-wal`/`-shm`/`.restoring` は `OsString` 連結で扱う。また自動バックアップのローテーション対象は `fuda-YYYY-MM-DD-HHMMSS[-<1以上の整数>].sqlite3` に厳密一致するファイルだけに限定し、復元検査では `1..=CURRENT_SCHEMA_VERSION` を許可して再接続時にマイグレーションを適用する。UI の選択ボタンは `accessible-checkable` / `accessible-checked` と非色覚視覚区別（下線・ウェイト）を必須とする。
 

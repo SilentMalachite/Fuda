@@ -64,7 +64,26 @@ Next planned technical checks include drag-and-drop (`0-5`), date/time pickers (
 - **UI Toolkit:** [Slint](https://slint.dev/) `1.19.0`
 - **Database:** SQLite via `rusqlite` (`bundled`, WAL mode)
 - **Bundled Font:** BIZ UDPGothic (`Regular` and `Bold`, SIL OFL 1.1)
-- **Japanese Public Holidays (planned for Phase 3):** Offline CSV derived from the Cabinet Office of Japan (*Naikakufu*) public holiday dataset
+- **Japanese Public Holidays:** Offline UTF-8 CSV ([data/holidays_jp.csv](data/holidays_jp.csv), 1955–2027) derived from the Cabinet Office of Japan (*Naikakufu*) public holiday dataset
+
+---
+
+## Updating Japanese Holiday Data (Annual)
+
+fuda never accesses the network at runtime and embeds [data/holidays_jp.csv](data/holidays_jp.csv) offline. Once a year after the Cabinet Office publishes the next year's holidays, review the terms of use and regenerate the file from the repository root:
+
+```sh
+# Fetch the official Cabinet Office CSV and convert it to data/holidays_jp.csv (UTF-8 / LF)
+python3 tools/update_holidays_jp.py --fetch
+
+# Or convert a locally downloaded syukujitsu.csv
+python3 tools/update_holidays_jp.py --input /path/to/syukujitsu.csv
+
+# Run script and CSV validation tests
+python3 -m unittest discover -s tools -p "test_*.py" -v
+```
+
+- Attribution: Derived from the Cabinet Office of Japan's [National Holidays CSV](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html).
 
 ---
 
@@ -91,4 +110,4 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **fuda:** Licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)**. See [LICENSE](LICENSE).
 - **Slint:** Used under the **GNU GPLv3 (`GPL-3.0-only`)** license option.
 - **BIZ UDPGothic:** Licensed under the **SIL Open Font License 1.1**. Distributed as standalone font files (`fonts/`) loaded at runtime (Aggregate distribution alongside the `GPL-3.0-only` binary rather than static embedding). See [spike/fuda-spike/fonts/OFL.txt](spike/fuda-spike/fonts/OFL.txt).
-- **Japanese Public Holiday Data (planned for Phase 3):** Will use a processed offline copy of the Cabinet Office of Japan's [National Holidays CSV](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html) in accordance with its terms of use.
+- **Japanese Public Holiday Data:** Processed offline copy ([data/holidays_jp.csv](data/holidays_jp.csv)) derived from the Cabinet Office of Japan's [National Holidays CSV](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html) in accordance with its terms of use.

@@ -64,7 +64,26 @@
 - **UI:** [Slint](https://slint.dev/) `1.19.0`
 - **データベース:** SQLite（`rusqlite` bundled、WAL モード）
 - **同梱フォント:** BIZ UDPゴシック（SIL Open Font License 1.1）
-- **祝日データ（Phase 3 で導入予定）:** 内閣府「国民の祝日」の CSV を UTF-8 に加工してアプリに同梱（実行時はオフライン）
+- **祝日データ:** 内閣府「国民の祝日」の CSV を UTF-8（[data/holidays_jp.csv](data/holidays_jp.csv)、1955年〜2027年）に加工して同梱（実行時はオフライン）
+
+---
+
+## 祝日データの更新手順（年 1 回）
+
+アプリ本体はネットワーク通信を行わず、[data/holidays_jp.csv](data/holidays_jp.csv) を同梱して利用します。内閣府から翌年分の祝日 CSV が公開されたら、利用規約を確認のうえリポジトリ直下から次を実行して更新します。
+
+```sh
+# 内閣府公式 CSV を取得して data/holidays_jp.csv（UTF-8 / LF）へ変換する
+python3 tools/update_holidays_jp.py --fetch
+
+# 手元にダウンロード済みの syukujitsu.csv から変換する場合
+python3 tools/update_holidays_jp.py --input /path/to/syukujitsu.csv
+
+# 変換スクリプトと data/holidays_jp.csv の検証テスト
+python3 -m unittest discover -s tools -p "test_*.py" -v
+```
+
+- 出典: 内閣府『[国民の祝日について](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html)』の CSV を加工して作成。
 
 ---
 
@@ -91,4 +110,4 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **fuda 本体:** **GNU General Public License v3.0 only（`GPL-3.0-only`）** で提供します。条文は [LICENSE](LICENSE) をご覧ください。
 - **Slint:** **GNU GPLv3（`GPL-3.0-only`）** のライセンスを選択して利用しています。
 - **BIZ UDPゴシック（BIZ UDPGothic）:** **SIL Open Font License 1.1** のもとで、バイナリへ静的に埋め込まず独立したフォントファイル（`fonts/`、集合体／Aggregate 配布）として同梱し、起動時に外部ファイルから読み込んでいます。条文は [spike/fuda-spike/fonts/OFL.txt](spike/fuda-spike/fonts/OFL.txt) をご覧ください。
-- **祝日データ（Phase 3 で導入予定）:** 内閣府『[国民の祝日について](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html)』の CSV を利用規約に従って加工・同梱する予定です。
+- **祝日データ:** 内閣府『[国民の祝日について](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html)』の CSV を利用規約に従って加工し、[data/holidays_jp.csv](data/holidays_jp.csv) として同梱しています。
