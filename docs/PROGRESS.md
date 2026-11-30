@@ -3,22 +3,26 @@
 > セッションの始めに、まずこのファイルを読む。作業の区切りごとに書き直す。
 > 途中で止まっても、次の人（次のセッションの AI も）がこのファイルだけで続きを始められるように書く。
 
-最終更新: 2026-11-29
+最終更新: 2026-11-30
 
 ## いまの状態（1行）
 
-Phase 0-8b（macOS 二重起動防止・ローカル IPC）完了・macOS 実機確認済み。次は Phase 0-9（パソコンの通知）。
+Phase 0-9（macOS パソコンの通知: `UNUserNotificationCenter`＋`.app` バンドル）完了・macOS 実機確認済み。次は Phase 0-10（パソコンの起動時に動かす）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-9（パソコンの通知［候補 `notify-rust`］が macOS と Windows で出るか、macOS では `.app` にしないと出ないか等を調査・確認）を `spike/` に実装して確認する。
+Phase 0-9 の変更をコミットしたあと、ROADMAP Phase 0-10（パソコンの起動時に動かす［候補 `auto-launch`］が macOS と Windows でできるか）を `spike/` で調査・実装する。
 
 ## 最後にやったこと
 
-- `spike/fuda-spike` で Phase 0-8b（`fuda.lock` 排他ロック＋`AF_UNIX` `fuda.ipc` による起動中／トレイ待機中／別ターミナル再起動の二重起動防止と既存ウィンドウ復帰）の macOS 実機動作を確認し、`docs/ROADMAP.md` の `0-8b` を macOS 完了／Windows 未確認へ更新。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo build --workspace`、`cargo test --workspace`（全 36 件 PASS）を確認。
+- macOS 27.2.1 実機で `notify-rust 4.19.0` 既定（非推奨 `NSUserNotificationCenter`）の不発と `preview-macos-un` の依存解決不能を確認したうえで、`objc2-user-notifications 0.3.2` 経由の `UNUserNotificationCenter` 直接呼び出しへ切替。
+- `.app` バンドル（`./spike/fuda-spike/run-as-macos-app.sh`）での初回通知許可・タイトルと時刻だけの無音バナー／通知センター一覧表示、および未バンドル時のクラッシュ回避＋「知らせの窓」フォールバックを macOS 実機で確認し、`docs/ROADMAP.md` の `0-9` を macOS 完了／Windows 未確認へ更新。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo build --workspace`、`cargo test --workspace`（全 41 件 PASS）を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-9（macOS OS 通知の方式確定）: macOS 27.2.1 実機で `notify-rust 4.19.0` 既定バックエンド（`mac-notification-sys` / 非推奨 `NSUserNotificationCenter`）では通知が出ず、`preview-macos-un` feature も `mac-usernotifications 0.3.1` が存在しない `futures-timer ^3.0.4` を要求して解決不能だった。そのため macOS は Apple 公式の `UNUserNotificationCenter` を `objc2-user-notifications` 経由で直接呼び出す方式（`.app` バンドル必須、未バンドル時は ObjC 例外クラッシュを避けて安全にエラー記録し「知らせの窓」のみで通知、前面表示でも無音バナー＋一覧表示できるよう `UNUserNotificationCenterDelegate` を登録し `Alert` のみ権限要求・`sound = None`）を採用し、Windows / Linux は `notify-rust 4.19.0` を使う構成とする。
+- 2026-11-30 依存追加（`spike/fuda-spike`）: macOS 向けに `objc2-user-notifications` 0.3.2（`Zlib OR Apache-2.0 OR MIT`）と `block2` 0.6.2（`MIT`、既存 `Cargo.lock` と同一）を直接依存へ追加し、`objc2-foundation` に `NSBundle`・`NSError` を追加。Windows / Linux 向けには `notify-rust` 4.19.0（`MIT OR Apache-2.0`、推移的依存もすべて `MIT` / `MIT OR Apache-2.0` を `cargo metadata` で確認済み）を `[target.'cfg(not(target_os = "macos"))'.dependencies]` として配置（Windows の `tauri-winrt-notification 0.8.1` は `sound_name` 未指定で `<audio silent="true"/>` 無音、独自 AppUserModelID はスタートメニュー `.lnk` 登録が必要）。
 
 - 2026-11-30 Phase 0-8b（二重起動防止と非ブロッキングローカル IPC）: DB・Slint 初期化より前に `fuda.lock` を `std::fs::File::try_lock` で排他取得し、`WouldBlock` 時はネットワークを使わないローカル IPC（Unix は `AF_UNIX` `fuda.ipc`［`0o600`、macOS 104 バイト制限超過時は `/tmp` へ退避］、Windows は Named Pipe）へ最大 5 回×100ms リトライで通知して静かに終了する構成を採用。Unix 側は `Drop` 時のデッドロックを防ぐため `UnixListener::set_nonblocking(true)`＋25ms 間隔ループとし、`accept()` 後のクライアントソケットは macOS/BSD の継承対策で `set_nonblocking(false)` へ戻す。また別スレッドから `Rc<RefCell<...>>` を触らないよう `SpikeWindow` の中継コールバック＋`slint::invoke_from_event_loop` でメインスレッドへ戻す方針を確定。
 
@@ -71,6 +75,7 @@ ROADMAP Phase 0-9（パソコンの通知［候補 `notify-rust`］が macOS と
 ## わかっている問題
 
 - エージェントのサンドボックス内で通常の `/Users/hiro/.cargo/bin/cargo` を実行すると、`~/.cargo/bin/rustup-init` の削除試行エラー（`Operation not permitted`）や、間接依存 `convert_case 0.10.0` に同梱された `rust-toolchain.toml`（`channel = "1.83.0"`）への `rustup` 同期エラーが発生する。回避策としてツールチェーン直下（`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`）を `PATH` の先頭に置いて実行している。
+- `0-9`（Windows での `notify-rust` 無音トースト・AppUserModelID 登録確認）は未確認。
 - `0-8b`（Windows での二重起動防止・Named Pipe ローカル IPC 確認）は未確認。
 - `0-7b`（Windows での知らせの窓のフォーカス非奪取・作業領域配置確認）は未確認。
 - `0-3b`（Windows 日本語入力確認）は未確認。

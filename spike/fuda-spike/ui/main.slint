@@ -1,4 +1,4 @@
-// Phase 0 確認用メインウィンドウ（タブ切替で Phase 0-2〜0-7 を切り替え）
+// Phase 0 確認用メインウィンドウ（タブ切替で Phase 0-2〜0-9 を切り替え）
 // フォントは GPLv3 と SIL OFL 1.1 の分離のため Rust 側で起動時に外部ファイルから読み込む
 import { Theme } from "theme.slint";
 import { MainNoticeBar, NoticeWindow, SpikeNoticeItem } from "notice.slint";
@@ -11,6 +11,7 @@ import { Phase06DateTimeView } from "phase06_date_time.slint";
 import { Phase07NoticeView } from "phase07_notice.slint";
 import { Phase08TrayView } from "phase08_tray.slint";
 import { Phase08bSingleInstanceView } from "phase08b_single_instance.slint";
+import { Phase09OsNotifyView } from "phase09_os_notify.slint";
 
 export { Theme, NoticeWindow, SpikeNoticeItem, FudaTrayIcon }
 
@@ -81,7 +82,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-8b: 二重起動防止とローカル IPC)");
+    title: @tr("fuda 技術確認 (Phase 0-9: パソコンの通知)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -90,8 +91,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動（初期表示）
-    in-out property <int> active-tab: 7;
+    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動、8: 0-9 パソコンの通知（初期表示）
+    in-out property <int> active-tab: 8;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -214,6 +215,29 @@ export component SpikeWindow inherits Window {
     callback si-external-activation(int);
     callback si-external-log(string);
 
+    // Phase 0-9 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <bool> os-notify-enabled: true;
+    in property <string> os-notify-backend-label: "";
+    in property <string> os-notify-packaging-summary: "";
+    in property <string> os-notify-app-id-note: "";
+    in property <string> os-notify-sample-title: "";
+    in property <string> os-notify-sample-time: "";
+    in property <int> os-notify-sent-count: 0;
+    in property <int> os-notify-skipped-count: 0;
+    in property <int> os-notify-failed-count: 0;
+    in property <string> os-notify-last-status-text: "";
+    in property <string> os-notify-pending-message: "";
+    in property <string> os-notify-log-text: "";
+
+    callback os-notify-toggle-enabled();
+    callback os-notify-send-with-notice-window();
+    callback os-notify-send-os-only();
+    callback os-notify-simulate-failure-with-notice();
+    callback os-notify-reset();
+    // ワーカースレッドでの OS 通知送信結果をメインスレッドへ戻す中継コールバック
+    // status-kind: 0=成功, 1=設定オフ省略, 2=失敗
+    callback os-notify-external-result(int, string, string, bool, int, string);
+
     FocusScope {
         width: 100%;
         height: 100%;
@@ -330,6 +354,14 @@ export component SpikeWindow inherits Window {
                         selected: root.active-tab == 7;
                         clicked => {
                             root.active-tab = 7;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-9 パソコンの通知");
+                        selected: root.active-tab == 8;
+                        clicked => {
+                            root.active-tab = 8;
                         }
                     }
                 }
@@ -548,6 +580,37 @@ export component SpikeWindow inherits Window {
                 }
                 reset-single-instance => {
                     root.si-reset();
+                }
+            }
+
+            if root.active-tab == 8: Phase09OsNotifyView {
+                vertical-stretch: 1;
+                os-notify-enabled: root.os-notify-enabled;
+                backend-label: root.os-notify-backend-label;
+                packaging-summary: root.os-notify-packaging-summary;
+                app-id-note: root.os-notify-app-id-note;
+                sample-title: root.os-notify-sample-title;
+                sample-time: root.os-notify-sample-time;
+                sent-count: root.os-notify-sent-count;
+                skipped-count: root.os-notify-skipped-count;
+                failed-count: root.os-notify-failed-count;
+                last-status-text: root.os-notify-last-status-text;
+                pending-message: root.os-notify-pending-message;
+                log-text: root.os-notify-log-text;
+                toggle-enabled => {
+                    root.os-notify-toggle-enabled();
+                }
+                send-with-notice-window => {
+                    root.os-notify-send-with-notice-window();
+                }
+                send-os-only => {
+                    root.os-notify-send-os-only();
+                }
+                simulate-failure-with-notice => {
+                    root.os-notify-simulate-failure-with-notice();
+                }
+                reset-os-notify => {
+                    root.os-notify-reset();
                 }
             }
         }

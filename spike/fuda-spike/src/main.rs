@@ -5,6 +5,7 @@ mod date_time_picker;
 mod fonts;
 mod notice;
 mod notice_platform;
+mod os_notify;
 mod single_instance;
 mod tray;
 
@@ -502,6 +503,59 @@ fn sync_single_instance_view(
     ui.set_si_last_sender_text(snapshot.last_sender_text.as_str().into());
     ui.set_si_pending_message(snapshot.pending_message.as_str().into());
     ui.set_si_log_text(snapshot.log_text.as_str().into());
+}
+
+/// `OsNotifyViewSnapshot` の状態・ログをメインウィンドウへ反映する
+fn sync_os_notify_view(ui: &SpikeWindow, snapshot: &os_notify::OsNotifyViewSnapshot) {
+    ui.set_os_notify_enabled(snapshot.enabled);
+    ui.set_os_notify_backend_label(snapshot.backend_label.as_str().into());
+    ui.set_os_notify_packaging_summary(snapshot.packaging_summary.as_str().into());
+    ui.set_os_notify_app_id_note(snapshot.app_id_note.as_str().into());
+    ui.set_os_notify_sample_title(snapshot.sample_title.as_str().into());
+    ui.set_os_notify_sample_time(snapshot.sample_time.as_str().into());
+    ui.set_os_notify_sent_count(snapshot.sent_count);
+    ui.set_os_notify_skipped_count(snapshot.skipped_count);
+    ui.set_os_notify_failed_count(snapshot.failed_count);
+    ui.set_os_notify_last_status_text(snapshot.last_status_text.as_str().into());
+    ui.set_os_notify_pending_message(snapshot.pending_message.as_str().into());
+    ui.set_os_notify_log_text(snapshot.log_text.as_str().into());
+}
+
+/// ワーカースレッドでパソコンの通知を送信し、完了後にイベントループへ結果を戻す
+fn dispatch_os_notification_async(
+    main_weak: slint::Weak<SpikeWindow>,
+    payload: os_notify::OsNotificationPayload,
+    enabled: bool,
+    mode: os_notify::DeliveryMode,
+    with_notice_window: bool,
+    env: os_notify::OsNotifyEnvironment,
+) {
+    std::thread::spawn(move || {
+        let outcome = os_notify::deliver_os_notification(&payload, enabled, mode, &env);
+        let (status_kind, elapsed_ms, detail) = match outcome {
+            os_notify::DeliveryOutcome::Sent { elapsed_ms, detail } => {
+                (0, i32::try_from(elapsed_ms).unwrap_or(i32::MAX), detail)
+            }
+            os_notify::DeliveryOutcome::SkippedDisabled => (1, 0, String::new()),
+            os_notify::DeliveryOutcome::Failed { elapsed_ms, reason } => {
+                (2, i32::try_from(elapsed_ms).unwrap_or(i32::MAX), reason)
+            }
+        };
+        let title = payload.title;
+        let time_text = payload.time_text;
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(main_ui) = main_weak.upgrade() {
+                main_ui.invoke_os_notify_external_result(
+                    status_kind,
+                    title.into(),
+                    time_text.into(),
+                    with_notice_window,
+                    elapsed_ms,
+                    detail.into(),
+                );
+            }
+        });
+    });
 }
 
 /// 確認用に 2 つ目の `fuda-spike` プロセスを別スレッドで起動し、終了結果を UI ログへ返す
@@ -1740,6 +1794,200 @@ fn main() -> anyhow::Result<()> {
             };
             if let Some(main_ui) = main_weak.upgrade() {
                 sync_single_instance_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    // Phase 0-9: パソコンの通知（OS の通知センター）
+    // mac-notification-sys による NSBundle swizzle より前に環境情報を取得しておく
+    let os_notify_state = Rc::new(RefCell::new(os_notify::OsNotifySpikeState::new(
+        os_notify::OsNotifyEnvironment::detect(),
+    )));
+    {
+        let snapshot = os_notify_state.borrow().snapshot();
+        println!(
+            "OS 通知環境: {} ／ {}",
+            snapshot.backend_label, snapshot.packaging_summary
+        );
+        sync_os_notify_view(&ui, &snapshot);
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let os_notify_state = Rc::clone(&os_notify_state);
+        ui.on_os_notify_external_result(
+            move |status_kind, title, time_text, with_notice_window, elapsed_ms, detail| {
+                let payload = os_notify::OsNotificationPayload {
+                    title: title.to_string(),
+                    time_text: time_text.to_string(),
+                };
+                let elapsed = u128::try_from(elapsed_ms).unwrap_or(0);
+                let outcome = match status_kind {
+                    0 => os_notify::DeliveryOutcome::Sent {
+                        elapsed_ms: elapsed,
+                        detail: detail.to_string(),
+                    },
+                    1 => os_notify::DeliveryOutcome::SkippedDisabled,
+                    _ => os_notify::DeliveryOutcome::Failed {
+                        elapsed_ms: elapsed,
+                        reason: detail.to_string(),
+                    },
+                };
+                let snapshot = {
+                    let mut st = os_notify_state.borrow_mut();
+                    let log = st.on_delivery_finished(&payload, with_notice_window, &outcome);
+                    println!("{log}");
+                    st.snapshot()
+                };
+                if let Some(main_ui) = main_weak.upgrade() {
+                    sync_os_notify_view(&main_ui, &snapshot);
+                }
+            },
+        );
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let os_notify_state = Rc::clone(&os_notify_state);
+        ui.on_os_notify_toggle_enabled(move || {
+            let snapshot = {
+                let mut st = os_notify_state.borrow_mut();
+                let log = st.toggle_enabled();
+                println!("{log}");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_os_notify_view(&main_ui, &snapshot);
+            }
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let os_notify_state = Rc::clone(&os_notify_state);
+        ui.on_os_notify_send_with_notice_window(move || {
+            // SPEC §5.9 / §9.5: パソコンの通知の成否や設定にかかわらず、知らせの窓は必ず先に出す
+            let (notice_item, notice_log) = notice_state.borrow_mut().push_single_event();
+            println!("{notice_log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+
+            // SPEC §5.9: パソコンの通知は同じ知らせの「タイトルと時刻だけ」を送る
+            let payload = os_notify::OsNotificationPayload {
+                title: notice_item.title,
+                time_text: notice_item.header_text,
+            };
+            let (enabled, env, snapshot) = {
+                let mut st = os_notify_state.borrow_mut();
+                let enabled = st.is_enabled();
+                let env = st.environment().clone();
+                if enabled {
+                    st.set_pending_message(
+                        "パソコンの通知を送信中です（初回は OS の通知許可ダイアログが出る場合があります）...",
+                    );
+                }
+                (enabled, env, st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_os_notify_view(&main_ui, &snapshot);
+            }
+
+            dispatch_os_notification_async(
+                main_weak.clone(),
+                payload,
+                enabled,
+                os_notify::DeliveryMode::Real,
+                true,
+                env,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let os_notify_state = Rc::clone(&os_notify_state);
+        ui.on_os_notify_send_os_only(move || {
+            let (payload, enabled, env, snapshot) = {
+                let mut st = os_notify_state.borrow_mut();
+                let payload = st.next_payload();
+                let enabled = st.is_enabled();
+                let env = st.environment().clone();
+                if enabled {
+                    st.set_pending_message(
+                        "パソコンの通知を送信中です（初回は OS の通知許可ダイアログが出る場合があります）...",
+                    );
+                }
+                (payload, enabled, env, st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_os_notify_view(&main_ui, &snapshot);
+            }
+
+            dispatch_os_notification_async(
+                main_weak.clone(),
+                payload,
+                enabled,
+                os_notify::DeliveryMode::Real,
+                false,
+                env,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let notice_weak = notice_ui.as_weak();
+        let notice_state = Rc::clone(&notice_state);
+        let os_notify_state = Rc::clone(&os_notify_state);
+        ui.on_os_notify_simulate_failure_with_notice(move || {
+            // 失敗時テストでも知らせの窓は必ず出す
+            let (notice_item, notice_log) = notice_state.borrow_mut().push_single_event();
+            println!("{notice_log}");
+            if let (Some(main_ui), Some(notice_ui)) = (main_weak.upgrade(), notice_weak.upgrade()) {
+                sync_notice_all(&main_ui, &notice_ui, &notice_state);
+            }
+
+            let payload = os_notify::OsNotificationPayload {
+                title: notice_item.title,
+                time_text: notice_item.header_text,
+            };
+            let (env, snapshot) = {
+                let mut st = os_notify_state.borrow_mut();
+                let env = st.environment().clone();
+                st.set_pending_message("パソコンの通知の失敗時フォールバックを検証中です...");
+                (env, st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_os_notify_view(&main_ui, &snapshot);
+            }
+
+            // 設定のオン／オフにかかわらず、模擬エラー経路を実行して失敗耐性を確認する
+            dispatch_os_notification_async(
+                main_weak.clone(),
+                payload,
+                true,
+                os_notify::DeliveryMode::SimulateFailure,
+                true,
+                env,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let os_notify_state = Rc::clone(&os_notify_state);
+        ui.on_os_notify_reset(move || {
+            let snapshot = {
+                let mut st = os_notify_state.borrow_mut();
+                let log = st.reset();
+                println!("{log}");
+                st.snapshot()
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_os_notify_view(&main_ui, &snapshot);
             }
         });
     }

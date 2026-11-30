@@ -37,7 +37,8 @@
 - [x] 0-8 `SystemTrayIcon` をトレイに出し、メニューを付ける。メインのウィンドウを閉じても、イベントループが続き、`slint::Timer` が動き続けるか。（macOS 実機確認済み。`SystemTrayIcon` 表示・動的メニュー再構築・メインウィンドウ閉鎖後のイベントループと `slint::Timer` 継続・閉鎖中の知らせの窓表示・トレイからの復帰／とりあえずに書く／完全終了を確認）
 - [x] 0-8b（macOS）二重起動防止（`fuda.lock` の `std::fs::File::try_lock` 排他ロック＋ネットワークを使わないローカル IPC［`AF_UNIX` `fuda.ipc`］で既存ウィンドウを手前に出す）を macOS 実機で確認済み（起動中・トレイ待機中・別ターミナル再起動のいずれでも二重起動せず既存ウィンドウが手前に復帰し、2つ目は DB／UI を開かず即終了することを確認）。
 - [ ] 0-8b（Windows）同じ二重起動防止（`fuda.lock`＋Named Pipe ローカル IPC）の確認を Windows で行う。
-- [ ] 0-9 パソコンの通知（候補 `notify-rust`）が macOS と Windows で出るか。macOS では .app にしないと出ないか、Windows ではアプリの ID の登録が要るか。
+- [x] 0-9（macOS）パソコンの通知の macOS 実機確認済み（macOS 27.2.1 で `notify-rust 4.19.0` 既定の非推奨 `NSUserNotificationCenter` は表示されず、`preview-macos-un` も依存不整合で解決不能だったため、`objc2-user-notifications` 経由の Apple 公式 `UNUserNotificationCenter` 直接呼び出しへ切替。**`.app` バンドル必須**であることを実測し、`.app` での初回通知許可・タイトルと時刻だけの無音表示・前面表示時のバナー／通知センター一覧表示、および未バンドル時の安全なエラー記録＋「知らせの窓」継続表示を確認）。
+- [ ] 0-9（Windows）パソコンの通知（`notify-rust` / `tauri-winrt-notification`）が Windows で無音表示されるか、独自 AppUserModelID のスタートメニュー `.lnk` 登録が必要かを Windows 実機で確認する。
 - [ ] 0-10 パソコンの起動時に動かす（候補 `auto-launch`）が macOS と Windows でできるか。
 - [ ] 0-11 パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか（遅れて1回来るか、まとめて来るか）。
 
