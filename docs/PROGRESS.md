@@ -15,9 +15,12 @@ ROADMAP Phase 0-14（Slint の MCP サーバーを有効にして接続し、要
 
 ## 最後にやったこと
 
-- `tools/update_holidays_jp.py`（Python 3 標準ライブラリのみ・外部依存ゼロ）と `tools/test_update_holidays_jp.py`（6 件のユニットテスト）を作成し、CP932（Shift_JIS 系）/ UTF-8 BOM 入力・ヘッダ検証・実在日付検証・重複拒否・カンマ混入拒否・一時ファイル経由のアトミック UTF-8/LF 書き込みを実装。
-- macOS Python.org 版 Python 3.13 で `www8.cao.go.jp` への HTTPS 接続時に `SSLCertVerificationError` になることを実機で確認し、TLS 検証を一切緩めずに OS 標準の `curl`（システム証明書ストア検証）へフォールバックする経路を実装・実機疎通（`--fetch --dry-run`）を確認。
-- 内閣府公式 CSV から `data/holidays_jp.csv`（1955年〜2027年、1,067 件、`2026-11-23,勤労感謝の日` 収録）を生成し、`README.ja.md` / `README.md` に年 1 回の更新手順と出典を追記。`python3 -m unittest discover -s tools -p "test_*.py" -v`（全 6 件 PASS）を確認し、`docs/ROADMAP.md` の `0-13` を `[x]` へ更新。
+- Phase 0-13 のコードレビュー指摘 4 点を `tools/update_holidays_jp.py`・`tools/test_update_holidays_jp.py` へ反映した:
+  - UTF-8 BOM のみ・改行のみ入力での `IndexError` 防止および先頭空行つき CP932 CSV の正確な見出し判定・エラー分離。
+  - 4 桁年かつ `1948` 年以降の厳格日付検証、ヘッダ列数 `== 2` チェック、収録年の連続性（歯抜け年）検証。
+  - `--fetch` 時の HTTPS のみリダイレクト制限（`_HttpsOnlyRedirectHandler` と `curl --proto =https --proto-redir =https`）および 5 MB 読み込み上限ガード。
+  - テストでの `sys.path` 補完（`python3 -m unittest tools/test_update_holidays_jp.py` でも実行可能化）。
+- 2 通りの `unittest` 実行経路（全 6 件 PASS）と `python3 tools/update_holidays_jp.py --fetch --dry-run`（1,067 件・1955年〜2027年）の実機通過を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
 

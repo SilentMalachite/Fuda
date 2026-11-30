@@ -31,6 +31,11 @@ CABINET_OFFICE_GUIDE_URL = "https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html
 EXPECTED_HEADER_DATE = "国民の祝日・休日月日"
 EXPECTED_HEADER_NAME = "国民の祝日・休日名称"
 
+# 国民の祝日に関する法律の施行年（1948年）より前は不正値として弾く
+MIN_HOLIDAY_YEAR = 1948
+# 誤った URL 指定による過大メモリ消費を防ぐ上限（実ファイルは約 25 KB）
+MAX_CSV_BYTES = 5 * 1024 * 1024
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT_PATH = REPO_ROOT / "data" / "holidays_jp.csv"
 
@@ -42,25 +47,30 @@ class HolidayCsvError(ValueError):
 def decode_cabinet_csv(raw_bytes: bytes, encoding: str = "auto") -> str:
     """内閣府 CSV バイト列をデコードしてテキストにする。
 
-    `encoding="auto"` の場合は CP932（Shift_JIS 系）を優先し、失敗時のみ UTF-8（BOM 可）を試す。
+    `encoding="auto"` の場合は CP932（Shift_JIS 系）を優先し、最初の非空行に見出しがあるか確認する。
     """
     if not raw_bytes:
         raise HolidayCsvError("入力 CSV が空です。")
 
     candidates = ["cp932", "utf-8-sig"] if encoding == "auto" else [encoding]
     last_err: UnicodeDecodeError | None = None
+    decoded_any = False
     for enc in candidates:
         try:
             text = raw_bytes.decode(enc)
-            if EXPECTED_HEADER_DATE in text.splitlines()[0]:
-                return text
-            if encoding != "auto":
-                return text
         except UnicodeDecodeError as err:
             last_err = err
             continue
 
-    if last_err is not None:
+        decoded_any = True
+        if encoding != "auto":
+            return text
+
+        non_empty_lines = [line for line in text.splitlines() if line.strip()]
+        if non_empty_lines and EXPECTED_HEADER_DATE in non_empty_lines[0]:
+            return text
+
+    if not decoded_any and last_err is not None:
         raise HolidayCsvError(f"文字コードの変換に失敗しました: {last_err}") from last_err
     raise HolidayCsvError(
         f"1行目の見出しに「{EXPECTED_HEADER_DATE}」が見つかりません。"
@@ -69,13 +79,23 @@ def decode_cabinet_csv(raw_bytes: bytes, encoding: str = "auto") -> str:
 
 
 def parse_cabinet_date(raw_date: str) -> datetime.date:
-    """`YYYY/M/D` または `YYYY-MM-DD` 形式の日付文字列を厳密に解析する。"""
+    """`YYYY/M/D` または `YYYY-MM-DD` 形式（4桁年・1948年以降）の日付文字列を厳密に解析する。"""
     text = raw_date.strip()
     sep = "/" if "/" in text else "-"
     parts = text.split(sep)
-    if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts):
+    if (
+        len(parts) != 3
+        or not all(p.isascii() and p.isdigit() for p in parts)
+        or len(parts[0]) != 4
+        or len(parts[1]) not in (1, 2)
+        or len(parts[2]) not in (1, 2)
+    ):
         raise HolidayCsvError(f"日付の形式が不正です: {raw_date!r}")
     year, month, day = (int(p) for p in parts)
+    if year < MIN_HOLIDAY_YEAR:
+        raise HolidayCsvError(
+            f"年が想定範囲（{MIN_HOLIDAY_YEAR}年以降）を下回っています: {raw_date!r}"
+        )
     try:
         return datetime.date(year, month, day)
     except ValueError as err:
@@ -90,7 +110,7 @@ def convert_cabinet_csv_text(csv_text: str) -> list[tuple[datetime.date, str]]:
         raise HolidayCsvError("CSV にデータ行がありません。")
 
     header = [col.strip().lstrip("\ufeff") for col in rows[0]]
-    if len(header) < 2 or header[0] != EXPECTED_HEADER_DATE or header[1] != EXPECTED_HEADER_NAME:
+    if len(header) != 2 or header[0] != EXPECTED_HEADER_DATE or header[1] != EXPECTED_HEADER_NAME:
         raise HolidayCsvError(
             f"想定外のヘッダ行です: {header!r} "
             f"(期待: [{EXPECTED_HEADER_DATE!r}, {EXPECTED_HEADER_NAME!r}])"
@@ -118,6 +138,18 @@ def convert_cabinet_csv_text(csv_text: str) -> list[tuple[datetime.date, str]]:
         raise HolidayCsvError("祝日データが 0 件です。")
 
     holidays.sort(key=lambda item: item[0])
+
+    # SPEC §8.9 の「min_year〜max_year 収録」表示と矛盾しないよう、途中の年の欠損を検知する
+    min_year = holidays[0][0].year
+    max_year = holidays[-1][0].year
+    years_present = {day.year for day, _ in holidays}
+    missing_years = sorted(set(range(min_year, max_year + 1)) - years_present)
+    if missing_years:
+        preview = ", ".join(str(y) for y in missing_years[:5])
+        raise HolidayCsvError(
+            f"収録年（{min_year}〜{max_year}）に祝日データが 1 件もない年があります: {preview}"
+        )
+
     return holidays
 
 
@@ -164,8 +196,28 @@ def build_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """リダイレクト先も https:// に限定するハンドラ。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise HolidayCsvError(
+                f"安全のため https:// 以外へのリダイレクトは拒否しました: {newurl!r}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _check_payload_size(data: bytes) -> bytes:
+    if len(data) > MAX_CSV_BYTES:
+        raise HolidayCsvError(
+            f"取得サイズが上限（{MAX_CSV_BYTES} バイト）を超えました。"
+            "取得先 URL が正しいか確認してください。"
+        )
+    return data
+
+
 def fetch_with_curl(url: str, timeout_secs: float = 30.0) -> bytes:
-    """OS 標準の curl（OS 証明書ストアで TLS 検証）を使って CSV を取得する。"""
+    """OS 標準の curl（OS 証明書ストアで TLS 検証・HTTPS 固定）を使って CSV を取得する。"""
     if not url.startswith("https://"):
         raise HolidayCsvError(f"安全のため https:// 以外の URL は取得できません: {url!r}")
     curl_bin = shutil.which("curl")
@@ -180,6 +232,12 @@ def fetch_with_curl(url: str, timeout_secs: float = 30.0) -> bytes:
                 "--silent",
                 "--show-error",
                 "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-filesize",
+                str(MAX_CSV_BYTES),
                 "--max-time",
                 max_time,
                 "--",
@@ -191,7 +249,7 @@ def fetch_with_curl(url: str, timeout_secs: float = 30.0) -> bytes:
     except subprocess.CalledProcessError as err:
         stderr = err.stderr.decode("utf-8", errors="replace").strip()
         raise HolidayCsvError(f"curl による取得に失敗しました: {stderr or err}") from err
-    return completed.stdout
+    return _check_payload_size(completed.stdout)
 
 
 def fetch_cabinet_csv(url: str = CABINET_OFFICE_CSV_URL, timeout_secs: float = 30.0) -> bytes:
@@ -207,16 +265,22 @@ def fetch_cabinet_csv(url: str = CABINET_OFFICE_CSV_URL, timeout_secs: float = 3
         headers={"User-Agent": "fuda-holiday-updater/1.0"},
     )
     context = build_ssl_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=context),
+        _HttpsOnlyRedirectHandler(),
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_secs, context=context) as resp:
-            return resp.read()
+        with opener.open(req, timeout=timeout_secs) as resp:
+            return _check_payload_size(resp.read(MAX_CSV_BYTES + 1))
     except urllib.error.URLError as err:
         if isinstance(err.reason, ssl.SSLCertVerificationError) and shutil.which("curl"):
             return fetch_with_curl(url=url, timeout_secs=timeout_secs)
         raise
 
 
-def convert_bytes(raw_bytes: bytes, encoding: str = "auto") -> tuple[str, list[tuple[datetime.date, str]]]:
+def convert_bytes(
+    raw_bytes: bytes, encoding: str = "auto"
+) -> tuple[str, list[tuple[datetime.date, str]]]:
     """入力バイト列を変換し、出力テキストと解析済み一覧を返す。"""
     text = decode_cabinet_csv(raw_bytes, encoding=encoding)
     holidays = convert_cabinet_csv_text(text)
