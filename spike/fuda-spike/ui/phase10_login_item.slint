@@ -1,0 +1,396 @@
+// Phase 0-10 確認ビュー: パソコンの起動時に動かす（macOS LaunchAgent / SMAppService・Windows HKCU Run・Linux XDG）
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// 操作用の文字付きボタン（最小 44×44px・3px フォーカス枠・主ボタン明示表示）
+component LoginItemActionButton inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: "";
+    in property <bool> primary: false;
+    in property <bool> selected: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+        background: root.primary ? Theme.accent : (root.selected ? Theme.select : ((root.enabled && touch.pressed) ? Theme.select : Theme.surface));
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Phase10LoginItemView inherits Rectangle {
+    in property <int> mode-index: 0;
+    in property <bool> supports-mode-switch: false;
+    in property <string> backend-label: "";
+    in property <string> packaging-summary: "";
+    in property <string> registration-target-note: "";
+    in property <bool> current-enabled: false;
+    in property <string> status-label: "";
+    in property <string> artifact-preview: "";
+    in property <int> enable-success-count: 0;
+    in property <int> disable-success-count: 0;
+    in property <int> failed-count: 0;
+    in property <int> refresh-count: 0;
+    in property <string> last-status-text: "";
+    in property <string> pending-message: "";
+    in property <string> log-text: "";
+
+    callback set-mode(int);
+    callback toggle-enabled();
+    callback enable-from-banner();
+    callback refresh-status();
+    callback cleanup-registration();
+    callback simulate-failure();
+    callback reset-login-item();
+
+    background: Theme.bg;
+
+    main-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: main-scroll.visible-width;
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // 1. 見出し・確認目的
+            VerticalLayout {
+                spacing: Theme.space-1;
+
+                Text {
+                    text: @tr("Phase 0-10: パソコンの起動時に動かす");
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+
+                Text {
+                    text: @tr("設定は既定でオフです。OS 標準のしくみで登録・確認・解除（クリーンアップ）を行い、失敗してもアプリが止まらないことを確かめます。");
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.line-height;
+                }
+            }
+
+            // 2. 実行環境と登録先の状態
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("1. 実行環境と登録先の状態");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("方式: {}", root.backend-label);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("実行形態: {}", root.packaging-summary);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.registration-target-note;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("今の登録状態: {}", root.status-label);
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("操作回数: オン {} 回 ／ オフ・解除 {} 回 ／ 確認 {} 回 ／ 失敗 {} 回", root.enable-success-count, root.disable-success-count, root.refresh-count, root.failed-count);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: @tr("直近の結果: {}", root.last-status-text);
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+
+            // 3. 設定とテスト操作
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: @tr("2. 登録方式の比較とテスト操作");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    if root.supports-mode-switch: FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        LoginItemActionButton {
+                            label: @tr("方式: LaunchAgent (plist)");
+                            accessible-name: @tr("macOS の LaunchAgent plist 方式を選択する");
+                            selected: root.mode-index == 0;
+                            clicked => {
+                                root.set-mode(0);
+                            }
+                        }
+
+                        LoginItemActionButton {
+                            label: @tr("方式: SMAppService (macOS 13+ 公式)");
+                            accessible-name: @tr("macOS 13 以降の SMAppService 方式を選択する");
+                            selected: root.mode-index == 1;
+                            clicked => {
+                                root.set-mode(1);
+                            }
+                        }
+                    }
+
+                    FlexboxLayout {
+                        spacing: Theme.space-2;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        LoginItemActionButton {
+                            label: root.current-enabled ? @tr("パソコンを起動したら動かすをオフにする") : @tr("パソコンを起動したら動かすをオンにする");
+                            accessible-name: root.current-enabled ? @tr("パソコンの起動時に動かす設定をオフにする") : @tr("パソコンの起動時に動かす設定をオンにする");
+                            primary: true;
+                            clicked => {
+                                root.toggle-enabled();
+                            }
+                        }
+
+                        LoginItemActionButton {
+                            label: @tr("今の登録状態を読み直す");
+                            accessible-name: @tr("OS の登録状態を読み直す");
+                            clicked => {
+                                root.refresh-status();
+                            }
+                        }
+
+                        LoginItemActionButton {
+                            label: @tr("登録を解除してきれいにする");
+                            accessible-name: @tr("確認用の自動起動登録を削除して元の未登録状態に戻す");
+                            clicked => {
+                                root.cleanup-registration();
+                            }
+                        }
+
+                        LoginItemActionButton {
+                            label: @tr("登録失敗時を試す");
+                            accessible-name: @tr("自動起動の登録に失敗してもアプリが止まらないことを試す");
+                            clicked => {
+                                root.simulate-failure();
+                            }
+                        }
+
+                        LoginItemActionButton {
+                            label: @tr("状態を初期化する");
+                            accessible-name: @tr("Phase 0-10 の表示状態とカウンタを初期化する");
+                            clicked => {
+                                root.reset-login-item();
+                            }
+                        }
+                    }
+
+                    if root.pending-message != "": Text {
+                        text: root.pending-message;
+                        font-size: Theme.font-small;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    // SPEC §5.9: 初めて知らせを付けたときの案内バー動作の確認
+                    Rectangle {
+                        background: Theme.bg;
+                        border-width: Theme.border-width;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+
+                        VerticalLayout {
+                            padding: Theme.space-2;
+                            spacing: Theme.space-2;
+
+                            Text {
+                                text: @tr("初回案内の動作例（SPEC §5.9 状態バー）: 「知らせは fuda が動いているあいだに出ます。ウィンドウを閉じても、うしろで動き続けます。」");
+                                font-size: Theme.font-small;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                                line-height-factor: Theme.line-height;
+                            }
+
+                            FlexboxLayout {
+                                spacing: Theme.space-2;
+                                flex-wrap: wrap;
+                                alignment: start;
+
+                                LoginItemActionButton {
+                                    label: @tr("パソコンの起動時にも動かす");
+                                    accessible-name: @tr("状態バーの案内からパソコンの起動時にも動かすをオンにする");
+                                    selected: root.current-enabled;
+                                    clicked => {
+                                        root.enable-from-banner();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 登録ファイル／レジストリ／SMAppService の実体確認欄
+                    Rectangle {
+                        background: Theme.bg;
+                        border-width: Theme.border-width;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+
+                        VerticalLayout {
+                            padding: Theme.space-2;
+                            spacing: Theme.space-1;
+
+                            Text {
+                                text: @tr("登録物の実体確認（確認後は上の「登録を解除してきれいにする」で消せます）");
+                                font-size: Theme.font-small;
+                                font-weight: 700;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                                line-height-factor: Theme.line-height;
+                            }
+
+                            Text {
+                                text: root.artifact-preview != "" ? root.artifact-preview : @tr("（まだ確認していません）");
+                                font-size: Theme.font-small;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                                line-height-factor: Theme.line-height;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. 観測ログ
+            Rectangle {
+                background: Theme.surface;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+
+                    Text {
+                        text: @tr("3. 観測ログ（最新順）");
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+
+                    Text {
+                        text: root.log-text != "" ? root.log-text : @tr("（まだログはありません）");
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.line-height;
+                    }
+                }
+            }
+        }
+    }
+}

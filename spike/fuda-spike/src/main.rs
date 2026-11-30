@@ -3,6 +3,7 @@
 mod board_drag;
 mod date_time_picker;
 mod fonts;
+mod login_item;
 mod notice;
 mod notice_platform;
 mod os_notify;
@@ -521,6 +522,94 @@ fn sync_os_notify_view(ui: &SpikeWindow, snapshot: &os_notify::OsNotifyViewSnaps
     ui.set_os_notify_log_text(snapshot.log_text.as_str().into());
 }
 
+/// `LoginItemViewSnapshot` の状態・ログをメインウィンドウへ反映する
+fn sync_login_item_view(ui: &SpikeWindow, snapshot: &login_item::LoginItemViewSnapshot) {
+    ui.set_login_item_mode_index(snapshot.mode_index);
+    ui.set_login_item_supports_mode_switch(snapshot.supports_mode_switch);
+    ui.set_login_item_backend_label(snapshot.backend_label.as_str().into());
+    ui.set_login_item_packaging_summary(snapshot.packaging_summary.as_str().into());
+    ui.set_login_item_registration_target_note(snapshot.registration_target_note.as_str().into());
+    ui.set_login_item_current_enabled(snapshot.current_enabled);
+    ui.set_login_item_status_label(snapshot.status_label.as_str().into());
+    ui.set_login_item_artifact_preview(snapshot.artifact_preview.as_str().into());
+    ui.set_login_item_enable_success_count(snapshot.enable_success_count);
+    ui.set_login_item_disable_success_count(snapshot.disable_success_count);
+    ui.set_login_item_failed_count(snapshot.failed_count);
+    ui.set_login_item_refresh_count(snapshot.refresh_count);
+    ui.set_login_item_last_status_text(snapshot.last_status_text.as_str().into());
+    ui.set_login_item_pending_message(snapshot.pending_message.as_str().into());
+    ui.set_login_item_log_text(snapshot.log_text.as_str().into());
+}
+
+/// ワーカースレッドでログイン項目操作を実行し、完了後にイベントループへ結果を戻す
+fn dispatch_login_item_async(
+    main_weak: slint::Weak<SpikeWindow>,
+    env: login_item::LoginItemEnvironment,
+    operation: login_item::LoginItemOperation,
+) {
+    std::thread::spawn(move || {
+        let backend = login_item::PlatformLoginItemBackend::new(env);
+        let outcome = login_item::execute_login_item_operation(&backend, operation);
+        let op_kind = match operation {
+            login_item::LoginItemOperation::Refresh => 0,
+            login_item::LoginItemOperation::Enable => 1,
+            login_item::LoginItemOperation::Disable => 2,
+            login_item::LoginItemOperation::Cleanup => 3,
+            login_item::LoginItemOperation::SimulateFailure => 4,
+        };
+        let (succeeded, status_kind, elapsed_ms, detail_or_reason, artifact_preview, unknown_raw) =
+            match outcome {
+                login_item::LoginItemOutcome::Succeeded {
+                    status,
+                    elapsed_ms,
+                    detail,
+                    artifact_preview,
+                    ..
+                } => {
+                    let (kind, raw) = match status {
+                        login_item::LoginItemStatus::Disabled => (0, String::new()),
+                        login_item::LoginItemStatus::Enabled => (1, String::new()),
+                        login_item::LoginItemStatus::RequiresApproval => (2, String::new()),
+                        login_item::LoginItemStatus::NotFound => (3, String::new()),
+                        login_item::LoginItemStatus::Unknown(s) => (4, s),
+                    };
+                    (
+                        true,
+                        kind,
+                        i32::try_from(elapsed_ms).unwrap_or(i32::MAX),
+                        detail,
+                        artifact_preview,
+                        raw,
+                    )
+                }
+                login_item::LoginItemOutcome::Failed {
+                    elapsed_ms, reason, ..
+                } => (
+                    false,
+                    0,
+                    i32::try_from(elapsed_ms).unwrap_or(i32::MAX),
+                    reason,
+                    String::new(),
+                    String::new(),
+                ),
+            };
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(main_ui) = main_weak.upgrade() {
+                main_ui.invoke_login_item_external_result(
+                    succeeded,
+                    op_kind,
+                    status_kind,
+                    elapsed_ms,
+                    detail_or_reason.into(),
+                    artifact_preview.into(),
+                    unknown_raw.into(),
+                );
+            }
+        });
+    });
+}
+
 /// ワーカースレッドでパソコンの通知を送信し、完了後にイベントループへ結果を戻す
 fn dispatch_os_notification_async(
     main_weak: slint::Weak<SpikeWindow>,
@@ -621,6 +710,11 @@ fn start_delayed_notice_timer(
 }
 
 fn main() -> anyhow::Result<()> {
+    // Phase 0-10 実機検証モードは既存アプリ起動中にも独立実行できるよう排他ロック取得前に処理する
+    if std::env::args().any(|arg| arg == "--check-login-item") {
+        return login_item::run_cli_verification();
+    }
+
     // DB や UI を開く前に必ず `fuda.lock` を取得し、二重起動時は既存ウィンドウを手前に出して終了する（SPEC §9.5）
     let data_dir = single_instance::resolve_spike_data_dir();
     let instance_lock = match single_instance::SingleInstanceLock::acquire(&data_dir)? {
@@ -1989,6 +2083,228 @@ fn main() -> anyhow::Result<()> {
             if let Some(main_ui) = main_weak.upgrade() {
                 sync_os_notify_view(&main_ui, &snapshot);
             }
+        });
+    }
+
+    // Phase 0-10: パソコンの起動時に動かす（既定オフ。起動時は読み取り専用の Refresh のみ実行）
+    let login_item_state = Rc::new(RefCell::new(login_item::LoginItemSpikeState::new(
+        login_item::LoginItemEnvironment::detect(login_item::LoginItemMode::Primary),
+    )));
+    {
+        let (env, snapshot) = {
+            let st = login_item_state.borrow();
+            (st.environment().clone(), st.snapshot())
+        };
+        println!(
+            "起動時自動起動環境: {} ／ {}",
+            snapshot.backend_label, snapshot.packaging_summary
+        );
+        sync_login_item_view(&ui, &snapshot);
+        dispatch_login_item_async(ui.as_weak(), env, login_item::LoginItemOperation::Refresh);
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_external_result(
+            move |succeeded,
+                  op_kind,
+                  status_kind,
+                  elapsed_ms,
+                  detail_or_reason,
+                  artifact_preview,
+                  unknown_raw| {
+                let operation = match op_kind {
+                    0 => login_item::LoginItemOperation::Refresh,
+                    1 => login_item::LoginItemOperation::Enable,
+                    2 => login_item::LoginItemOperation::Disable,
+                    3 => login_item::LoginItemOperation::Cleanup,
+                    _ => login_item::LoginItemOperation::SimulateFailure,
+                };
+                let elapsed = u128::try_from(elapsed_ms).unwrap_or(0);
+                let outcome = if succeeded {
+                    let status = match status_kind {
+                        0 => login_item::LoginItemStatus::Disabled,
+                        1 => login_item::LoginItemStatus::Enabled,
+                        2 => login_item::LoginItemStatus::RequiresApproval,
+                        3 => login_item::LoginItemStatus::NotFound,
+                        _ => login_item::LoginItemStatus::Unknown(unknown_raw.to_string()),
+                    };
+                    login_item::LoginItemOutcome::Succeeded {
+                        operation,
+                        status,
+                        elapsed_ms: elapsed,
+                        detail: detail_or_reason.to_string(),
+                        artifact_preview: artifact_preview.to_string(),
+                    }
+                } else {
+                    login_item::LoginItemOutcome::Failed {
+                        operation,
+                        elapsed_ms: elapsed,
+                        reason: detail_or_reason.to_string(),
+                    }
+                };
+
+                let snapshot = {
+                    let mut st = login_item_state.borrow_mut();
+                    let log = st.on_operation_finished(&outcome);
+                    println!("{log}");
+                    st.snapshot()
+                };
+                if let Some(main_ui) = main_weak.upgrade() {
+                    sync_login_item_view(&main_ui, &snapshot);
+                }
+            },
+        );
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_set_mode(move |mode_idx| {
+            let Some(mode) = login_item::LoginItemMode::from_index(mode_idx) else {
+                return;
+            };
+            let (env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                let log = st.set_mode(mode);
+                println!("{log}");
+                st.set_pending_message("選択した方式の状態を確認中です...");
+                (st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(
+                main_weak.clone(),
+                env,
+                login_item::LoginItemOperation::Refresh,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_toggle_enabled(move || {
+            let (op, env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                let op = if st.is_enabled() {
+                    st.set_pending_message("「パソコンを起動したら動かす」をオフにしています...");
+                    login_item::LoginItemOperation::Disable
+                } else {
+                    st.set_pending_message("「パソコンを起動したら動かす」をオンにしています...");
+                    login_item::LoginItemOperation::Enable
+                };
+                (op, st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(main_weak.clone(), env, op);
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_enable_from_banner(move || {
+            let (env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                st.set_pending_message("状態バーの案内ボタンから起動時実行をオンにしています...");
+                let log = st.record_log("初回案内ボタン［パソコンの起動時にも動かす］を押しました");
+                println!("{log}");
+                (st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(
+                main_weak.clone(),
+                env,
+                login_item::LoginItemOperation::Enable,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_refresh_status(move || {
+            let (env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                st.set_pending_message("OS 側の登録状態を読み直しています...");
+                (st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(
+                main_weak.clone(),
+                env,
+                login_item::LoginItemOperation::Refresh,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_cleanup_registration(move || {
+            let (env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                st.set_pending_message("確認用の自動起動登録を削除しています...");
+                (st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(
+                main_weak.clone(),
+                env,
+                login_item::LoginItemOperation::Cleanup,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_simulate_failure(move || {
+            let (env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                st.set_pending_message("登録失敗時のフォールバックを検証しています...");
+                (st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(
+                main_weak.clone(),
+                env,
+                login_item::LoginItemOperation::SimulateFailure,
+            );
+        });
+    }
+
+    {
+        let main_weak = ui.as_weak();
+        let login_item_state = Rc::clone(&login_item_state);
+        ui.on_login_item_reset(move || {
+            let (env, snapshot) = {
+                let mut st = login_item_state.borrow_mut();
+                let log = st.reset();
+                println!("{log}");
+                (st.environment().clone(), st.snapshot())
+            };
+            if let Some(main_ui) = main_weak.upgrade() {
+                sync_login_item_view(&main_ui, &snapshot);
+            }
+            dispatch_login_item_async(
+                main_weak.clone(),
+                env,
+                login_item::LoginItemOperation::Refresh,
+            );
         });
     }
 

@@ -7,19 +7,23 @@
 
 ## いまの状態（1行）
 
-Phase 0-9（macOS パソコンの通知: `UNUserNotificationCenter`＋`.app` バンドル）完了・macOS 実機確認済み。次は Phase 0-10（パソコンの起動時に動かす）。
+Phase 0-10（パソコンの起動時に動かす: `auto-launch` 不採用 → macOS `SMAppService` / `LaunchAgent`・Windows `HKCU\...\Run` 直接実装）完了・macOS 実機確認済み。次は Phase 0-11（スリープ復帰時の `slint::Timer` 挙動確認）。
 
 ## 次にやること（1つだけ）
 
-Phase 0-9 の変更をコミットしたあと、ROADMAP Phase 0-10（パソコンの起動時に動かす［候補 `auto-launch`］が macOS と Windows でできるか）を `spike/` で調査・実装する。
+ROADMAP Phase 0-11（パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか）を `spike/` で調査・実装する。
 
 ## 最後にやったこと
 
-- macOS 27.2.1 実機で `notify-rust 4.19.0` 既定（非推奨 `NSUserNotificationCenter`）の不発と `preview-macos-un` の依存解決不能を確認したうえで、`objc2-user-notifications 0.3.2` 経由の `UNUserNotificationCenter` 直接呼び出しへ切替。
-- `.app` バンドル（`./spike/fuda-spike/run-as-macos-app.sh`）での初回通知許可・タイトルと時刻だけの無音バナー／通知センター一覧表示、および未バンドル時のクラッシュ回避＋「知らせの窓」フォールバックを macOS 実機で確認し、`docs/ROADMAP.md` の `0-9` を macOS 完了／Windows 未確認へ更新。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo build --workspace`、`cargo test --workspace`（全 41 件 PASS）を確認。
+- `auto-launch 0.6.0` を試行し、`cargo metadata` で非 Windows 推移的依存 `dirs 6.0.0` → `dirs-sys 0.5.0` → `option-ext 0.2.0`（`MPL-2.0`）の新規混入と Windows パス未クォート等の課題を確認して不採用を決定。
+- `spike/fuda-spike/src/login_item.rs` と `spike/fuda-spike/ui/phase10_login_item.slint` を新規作成し、`objc2-service-management 0.3.2`（`SMAppService`）、標準ライブラリ（macOS `LaunchAgent` plist / Linux XDG Autostart）、`windows-sys` `Win32_System_Registry`（Windows `HKCU\...\Run` クォート付き＋`StartupApproved\Run`）を実装。
+- macOS 27.2.1 実機で `--check-login-item` による未バンドル／アドホック署名済み `.app` バンドル両方の検証および `.app` GUI での目視・操作確認を実施し、`LaunchAgent` の両環境動作と `.app` バンドルでの `SMAppService.mainAppService()`（`register` 442ms → `Enabled` / `unregister` 374ms → `NotRegistered`、未バンドル時は `NotFound` で安全に拒否）、および `~/Library/LaunchAgents/` のクリーンアップ完了を確認。`docs/ROADMAP.md` の `0-10（macOS）` を `[x]` へ更新。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`（警告 0 件）、`cargo build --workspace`、`cargo test --workspace`（全 51 件 PASS）を確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-11-30 Phase 0-10（起動時自動起動の方式確定・`auto-launch` 不採用）: `auto-launch 0.6.0`（`MIT`）は非 Windows 依存の `dirs` → `dirs-sys` → `option-ext 0.2.0`（`MPL-2.0`）が `CLAUDE.md` / SPEC §11.2 の許可ライセンス外であり、さらに Windows `Run` 値の未クォート・macOS `SMAppService` の `RequiresApproval` 判定不可・XML エスケープ欠落の課題があるため不採用とした。代わりに macOS（13+）の配布版（`.app` バンドル＋コード署名）は Apple 公式 `SMAppService.mainAppService()`（`objc2-service-management 0.3.2`）を主方式とし、開発時等の未バンドルフォールバックや診断用に `LaunchAgent` plist（XML エスケープ＋`AssociatedBundleIdentifiers` 付き）を用意する。Windows は既存の `windows-sys`（`Win32_System_Registry`）で `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`（実行パスを必ず `"..."` でクォート）と `Explorer\StartupApproved\Run` を直接操作し、Linux は標準ライブラリのみで `$XDG_CONFIG_HOME/autostart/*.desktop` を扱う構成とする。
+- 2026-11-30 依存追加（`spike/fuda-spike`）: macOS 向けに `objc2-service-management` 0.3.2（`Zlib OR Apache-2.0 OR MIT`、推移的に追加された `objc2-security` 0.3.2 も `Zlib OR Apache-2.0 OR MIT`）を追加し、Windows 向け既存 `windows-sys` 0.61.2 に `Win32_System_Registry` feature を追加した（`auto-launch`・`option-ext` 等の `MPL-2.0` 依存は追加しない）。
 
 - 2026-11-30 Phase 0-9（macOS OS 通知の方式確定）: macOS 27.2.1 実機で `notify-rust 4.19.0` 既定バックエンド（`mac-notification-sys` / 非推奨 `NSUserNotificationCenter`）では通知が出ず、`preview-macos-un` feature も `mac-usernotifications 0.3.1` が存在しない `futures-timer ^3.0.4` を要求して解決不能だった。そのため macOS は Apple 公式の `UNUserNotificationCenter` を `objc2-user-notifications` 経由で直接呼び出す方式（`.app` バンドル必須、未バンドル時は ObjC 例外クラッシュを避けて安全にエラー記録し「知らせの窓」のみで通知、前面表示でも無音バナー＋一覧表示できるよう `UNUserNotificationCenterDelegate` を登録し `Alert` のみ権限要求・`sound = None`）を採用し、Windows / Linux は `notify-rust 4.19.0` を使う構成とする。
 - 2026-11-30 依存追加（`spike/fuda-spike`）: macOS 向けに `objc2-user-notifications` 0.3.2（`Zlib OR Apache-2.0 OR MIT`）と `block2` 0.6.2（`MIT`、既存 `Cargo.lock` と同一）を直接依存へ追加し、`objc2-foundation` に `NSBundle`・`NSError` を追加。Windows / Linux 向けには `notify-rust` 4.19.0（`MIT OR Apache-2.0`、推移的依存もすべて `MIT` / `MIT OR Apache-2.0` を `cargo metadata` で確認済み）を `[target.'cfg(not(target_os = "macos"))'.dependencies]` として配置（Windows の `tauri-winrt-notification 0.8.1` は `sound_name` 未指定で `<audio silent="true"/>` 無音、独自 AppUserModelID はスタートメニュー `.lnk` 登録が必要）。
@@ -70,11 +74,13 @@ Phase 0-9 の変更をコミットしたあと、ROADMAP Phase 0-10（パソコ�
 - SPEC §13 を見る。
 - 敵対的レビューで判明した要検討事項（SPEC 反映・Phase 1 までに判断）:
   - `slint 1.19.0` の間接依存に含まれる `BSL-1.0`（`clipboard-win`, `error-code`）と `Unlicense`（`ksni`）を SPEC §11.2 / `deny.toml` の許可リストへ追加するか。
+  - Phase 1 までに判断: `fuda-app` で予定している `directories` クレートも `dirs-sys` → `option-ext`（`MPL-2.0`）へ依存する可能性があるため、OS API／環境変数による保存先解決へ切り替えるか `MPL-2.0` 扱いを決める。
   - （C-4）SPEC §8.3 / §8.5 のボード削除・列削除時のゴミ箱／しまったカードを含む `column_id`（`ON DELETE RESTRICT`）と Undo 設計、最後の 1 ボード削除可否、および `is_done_column`（0 個・複数個）の部分ユニーク制約の整理。
 
 ## わかっている問題
 
 - エージェントのサンドボックス内で通常の `/Users/hiro/.cargo/bin/cargo` を実行すると、`~/.cargo/bin/rustup-init` の削除試行エラー（`Operation not permitted`）や、間接依存 `convert_case 0.10.0` に同梱された `rust-toolchain.toml`（`channel = "1.83.0"`）への `rustup` 同期エラーが発生する。回避策としてツールチェーン直下（`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`）を `PATH` の先頭に置いて実行している。
+- `0-10`（Windows での `HKCU\...\Run`・`StartupApproved\Run` 実機確認）は未確認。
 - `0-9`（Windows での `notify-rust` 無音トースト・AppUserModelID 登録確認）は未確認。
 - `0-8b`（Windows での二重起動防止・Named Pipe ローカル IPC 確認）は未確認。
 - `0-7b`（Windows での知らせの窓のフォーカス非奪取・作業領域配置確認）は未確認。

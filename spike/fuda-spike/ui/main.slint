@@ -12,6 +12,7 @@ import { Phase07NoticeView } from "phase07_notice.slint";
 import { Phase08TrayView } from "phase08_tray.slint";
 import { Phase08bSingleInstanceView } from "phase08b_single_instance.slint";
 import { Phase09OsNotifyView } from "phase09_os_notify.slint";
+import { Phase10LoginItemView } from "phase10_login_item.slint";
 
 export { Theme, NoticeWindow, SpikeNoticeItem, FudaTrayIcon }
 
@@ -82,7 +83,7 @@ component TabButton inherits FocusScope {
 }
 
 export component SpikeWindow inherits Window {
-    title: @tr("fuda 技術確認 (Phase 0-9: パソコンの通知)");
+    title: @tr("fuda 技術確認 (Phase 0-10: パソコンの起動時に動かす)");
     min-width: 960px;
     min-height: 640px;
     preferred-width: 960px;
@@ -91,8 +92,8 @@ export component SpikeWindow inherits Window {
     default-font-family: "BIZ UDPGothic";
     default-font-size: Theme.font-base;
 
-    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動、8: 0-9 パソコンの通知（初期表示）
-    in-out property <int> active-tab: 8;
+    // 0: 0-2 フォント、1: 0-3 入力、2: 0-4 テーマ、3: 0-5 ドラッグ、4: 0-6 日付・時刻、5: 0-7 知らせ、6: 0-8 トレイ、7: 0-8b 二重起動、8: 0-9 パソコンの通知、9: 0-10 起動時に動かす（初期表示）
+    in-out property <int> active-tab: 9;
 
     // Phase 0-3 用の公開プロパティ・コールバック（Rust 側との橋渡し）
     in-out property <string> line-text: "";
@@ -238,6 +239,35 @@ export component SpikeWindow inherits Window {
     // status-kind: 0=成功, 1=設定オフ省略, 2=失敗
     callback os-notify-external-result(int, string, string, bool, int, string);
 
+    // Phase 0-10 用の公開プロパティ・コールバック（Rust 側との橋渡し）
+    in property <int> login-item-mode-index: 0;
+    in property <bool> login-item-supports-mode-switch: false;
+    in property <string> login-item-backend-label: "";
+    in property <string> login-item-packaging-summary: "";
+    in property <string> login-item-registration-target-note: "";
+    in property <bool> login-item-current-enabled: false;
+    in property <string> login-item-status-label: "";
+    in property <string> login-item-artifact-preview: "";
+    in property <int> login-item-enable-success-count: 0;
+    in property <int> login-item-disable-success-count: 0;
+    in property <int> login-item-failed-count: 0;
+    in property <int> login-item-refresh-count: 0;
+    in property <string> login-item-last-status-text: "";
+    in property <string> login-item-pending-message: "";
+    in property <string> login-item-log-text: "";
+
+    callback login-item-set-mode(int);
+    callback login-item-toggle-enabled();
+    callback login-item-enable-from-banner();
+    callback login-item-refresh-status();
+    callback login-item-cleanup-registration();
+    callback login-item-simulate-failure();
+    callback login-item-reset();
+    // ワーカースレッドでのログイン項目操作結果をメインスレッドへ戻す中継コールバック
+    // succeeded: true=成功, false=失敗 / op-kind: 0=Refresh, 1=Enable, 2=Disable, 3=Cleanup, 4=SimulateFailure
+    // status-kind: 0=Disabled, 1=Enabled, 2=RequiresApproval, 3=NotFound, 4=Unknown
+    callback login-item-external-result(bool, int, int, int, string, string, string);
+
     FocusScope {
         width: 100%;
         height: 100%;
@@ -362,6 +392,14 @@ export component SpikeWindow inherits Window {
                         selected: root.active-tab == 8;
                         clicked => {
                             root.active-tab = 8;
+                        }
+                    }
+
+                    TabButton {
+                        label: @tr("0-10 起動時に動かす");
+                        selected: root.active-tab == 9;
+                        clicked => {
+                            root.active-tab = 9;
                         }
                     }
                 }
@@ -611,6 +649,46 @@ export component SpikeWindow inherits Window {
                 }
                 reset-os-notify => {
                     root.os-notify-reset();
+                }
+            }
+
+            if root.active-tab == 9: Phase10LoginItemView {
+                vertical-stretch: 1;
+                mode-index: root.login-item-mode-index;
+                supports-mode-switch: root.login-item-supports-mode-switch;
+                backend-label: root.login-item-backend-label;
+                packaging-summary: root.login-item-packaging-summary;
+                registration-target-note: root.login-item-registration-target-note;
+                current-enabled: root.login-item-current-enabled;
+                status-label: root.login-item-status-label;
+                artifact-preview: root.login-item-artifact-preview;
+                enable-success-count: root.login-item-enable-success-count;
+                disable-success-count: root.login-item-disable-success-count;
+                failed-count: root.login-item-failed-count;
+                refresh-count: root.login-item-refresh-count;
+                last-status-text: root.login-item-last-status-text;
+                pending-message: root.login-item-pending-message;
+                log-text: root.login-item-log-text;
+                set-mode(idx) => {
+                    root.login-item-set-mode(idx);
+                }
+                toggle-enabled => {
+                    root.login-item-toggle-enabled();
+                }
+                enable-from-banner => {
+                    root.login-item-enable-from-banner();
+                }
+                refresh-status => {
+                    root.login-item-refresh-status();
+                }
+                cleanup-registration => {
+                    root.login-item-cleanup-registration();
+                }
+                simulate-failure => {
+                    root.login-item-simulate-failure();
+                }
+                reset-login-item => {
+                    root.login-item-reset();
                 }
             }
         }

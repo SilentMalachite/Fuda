@@ -39,7 +39,8 @@
 - [ ] 0-8b（Windows）同じ二重起動防止（`fuda.lock`＋Named Pipe ローカル IPC）の確認を Windows で行う。
 - [x] 0-9（macOS）パソコンの通知の macOS 実機確認済み（macOS 27.2.1 で `notify-rust 4.19.0` 既定の非推奨 `NSUserNotificationCenter` は表示されず、`preview-macos-un` も依存不整合で解決不能だったため、`objc2-user-notifications` 経由の Apple 公式 `UNUserNotificationCenter` 直接呼び出しへ切替。**`.app` バンドル必須**であることを実測し、`.app` での初回通知許可・タイトルと時刻だけの無音表示・前面表示時のバナー／通知センター一覧表示、および未バンドル時の安全なエラー記録＋「知らせの窓」継続表示を確認）。
 - [ ] 0-9（Windows）パソコンの通知（`notify-rust` / `tauri-winrt-notification`）が Windows で無音表示されるか、独自 AppUserModelID のスタートメニュー `.lnk` 登録が必要かを Windows 実機で確認する。
-- [ ] 0-10 パソコンの起動時に動かす（候補 `auto-launch`）が macOS と Windows でできるか。
+- [x] 0-10（macOS）パソコンの起動時に動かす（候補 `auto-launch` 0.6.0 は推移的依存 `dirs-sys` -> `option-ext` が `MPL-2.0` でライセンス基準外かつ Windows パス未クォート等の課題があるため不採用とし、`objc2-service-management 0.3.2` による `SMAppService`［`.app` バンドル＋アドホック署名で `register`/`status`/`unregister` 実機確認済み］と標準ライブラリによる `LaunchAgent` plist［未バンドル・`.app` 両方で生成・再照会・削除を `--check-login-item` および `.app` GUI で実機確認済み］を実装）。
+- [ ] 0-10（Windows）パソコンの起動時に動かす（`windows-sys` `Win32_System_Registry` で `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`［パス二重引用符付き］と `StartupApproved\Run` を直接読み書きする実装を準備済み。Windows 実機確認待ち）。
 - [ ] 0-11 パソコンを眠らせて起こしたとき、`slint::Timer` がどう動くか（遅れて1回来るか、まとめて来るか）。
 
 ### データと道具
