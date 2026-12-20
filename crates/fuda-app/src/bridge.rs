@@ -151,6 +151,12 @@ pub const fn view_title_ja(view: ViewKind) -> &'static str {
     }
 }
 
+/// OS 判定（ショートカット修飾キー用）を `global Bridge` へ反映する
+pub fn apply_platform(app: &AppWindow) {
+    app.global::<Bridge>()
+        .set_is_macos(cfg!(target_os = "macos"));
+}
+
 /// `AppSettings` の見た目設定（配色・文字の大きさ・動きを減らす）を `global Theme` へ反映する
 pub fn apply_appearance(app: &AppWindow, settings: &AppSettings) {
     let theme = app.global::<Theme>();
@@ -199,6 +205,23 @@ pub fn bind_appearance_callbacks(app: &AppWindow) {
             }
         });
     }
+}
+
+/// サイドバーおよびショートカットからの画面切替コールバックを接続する
+pub fn bind_navigation_callbacks(app: &AppWindow) {
+    let bridge = app.global::<Bridge>();
+    let weak = app.as_weak();
+    bridge.on_select_view(move |view| {
+        if let Some(window) = weak.upgrade() {
+            apply_current_view(&window, view);
+            // 狭い 1 列表示でカードが開いていた場合は、移った先の画面見出しが見えるよう閉じる
+            if window.get_is_narrow() && window.get_is_detail_open() {
+                let b = window.global::<Bridge>();
+                b.set_opened_card_id(-1);
+                b.set_opened_card_title("".into());
+            }
+        }
+    });
 }
 
 /// 全体配置の基本操作（カード開閉・状態バーの閉じる）を接続する

@@ -7,13 +7,15 @@ use std::time::Duration;
 
 use fuda_core::{AppSettings, CardColor, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use slint::{Color, ComponentHandle, PhysicalSize};
+use slint::platform::{Key, WindowEvent};
+use slint::{Color, ComponentHandle, PhysicalSize, SharedString};
 
 use crate::bridge::{
-    apply_appearance, apply_current_view, bind_appearance_callbacks, bind_layout_callbacks,
-    from_ui_card_color, from_ui_font_size_kind, from_ui_place_kind, from_ui_theme_kind,
-    from_ui_view_kind, to_ui_card_color, to_ui_font_size_kind, to_ui_place_kind, to_ui_theme_kind,
-    to_ui_view_kind, view_title_ja, view_to_place_kind,
+    apply_appearance, apply_current_view, apply_platform, bind_appearance_callbacks,
+    bind_layout_callbacks, bind_navigation_callbacks, from_ui_card_color, from_ui_font_size_kind,
+    from_ui_place_kind, from_ui_theme_kind, from_ui_view_kind, to_ui_card_color,
+    to_ui_font_size_kind, to_ui_place_kind, to_ui_theme_kind, to_ui_view_kind, view_title_ja,
+    view_to_place_kind,
 };
 use crate::ui::{AppWindow, Bridge, CardColorKind, FontSizeKind, Theme, ThemeKind, ViewKind};
 
@@ -396,12 +398,14 @@ fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
     assert!(app.get_is_detail_open());
-    // 中央の案内文も消えずに見えたまま
-    let center_empty = ElementQuery::from_root(&app)
+    // 中央の見出しも消えずに見えたまま（サイドバーのラベルより右側にある Text 要素）
+    let center_heading = ElementQuery::from_root(&app)
         .match_accessible_role(AccessibleRole::Text)
-        .match_accessible_label("ここは空です。思いついたことを上の欄に書けます。")
-        .find_first()
-        .expect("通常幅では中央の一覧が見えたままであるべき");
+        .match_accessible_label("とりあえず")
+        .find_all()
+        .into_iter()
+        .find(|el| el.absolute_position().x >= 200.0)
+        .expect("通常幅では中央の見出しが見えたままであるべき");
     // 右パネルのタイトルと［閉じる］ボタンが表示され、［一覧に戻る］は出ない
     let detail_title = ElementQuery::from_root(&app)
         .match_accessible_role(AccessibleRole::Text)
@@ -409,7 +413,7 @@ fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
         .find_first()
         .expect("右パネルのカードタイトルが見つかりません");
     assert!(
-        detail_title.absolute_position().x >= center_empty.absolute_position().x + 100.0,
+        detail_title.absolute_position().x >= center_heading.absolute_position().x + 100.0,
         "右パネルが中央の右側に配置されていません"
     );
     let close_btn =
@@ -445,13 +449,14 @@ fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
 
     assert!(app.get_is_narrow());
     assert!(app.get_is_detail_open());
-    // 中央は右パネルに置き換わって非表示になる
+    // 中央の見出しは右パネルに置き換わって非表示になる（サイドバー外の「とりあえず」が存在しない）
     assert!(
         ElementQuery::from_root(&app)
             .match_accessible_role(AccessibleRole::Text)
-            .match_accessible_label("ここは空です。思いついたことを上の欄に書けます。")
-            .find_first()
-            .is_none(),
+            .match_accessible_label("とりあえず")
+            .find_all()
+            .into_iter()
+            .all(|el| el.absolute_position().x < 200.0),
         "狭いときはカードを開くと中央が非表示になるべき"
     );
     // 上に「← 一覧に戻る」ボタンが出る
@@ -459,16 +464,17 @@ fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
     assert!(back_btn.size().height >= 44.0 && back_btn.size().width >= 44.0);
     assert_within_window(&back_btn, 960.0, 640.0, "一覧に戻る");
 
-    // 押すとカードが閉じて中央の一覧に戻る
+    // 押すとカードが閉じて中央の一覧見出しに戻る
     back_btn.invoke_accessible_default_action();
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert!(!app.get_is_detail_open());
     assert!(
         ElementQuery::from_root(&app)
             .match_accessible_role(AccessibleRole::Text)
-            .match_accessible_label("ここは空です。思いついたことを上の欄に書けます。")
-            .find_first()
-            .is_some()
+            .match_accessible_label("とりあえず")
+            .find_all()
+            .into_iter()
+            .any(|el| el.absolute_position().x >= 200.0)
     );
 
     // 条件 2: 幅 1280px でも文字サイズ「特大（22px）」以上は 1 列表示（SPEC §5.1）
@@ -523,11 +529,7 @@ fn status_bar_and_min_size_max_font_keep_all_controls_accessible_and_in_bounds()
     }
 
     // 状態バーの「保存済み」とメッセージも枠内
-    for text_label in [
-        "「歯医者」をやることへ移しました",
-        "保存済み",
-        "ここは空です。思いついたことを上の欄に書けます。",
-    ] {
+    for text_label in ["「歯医者」をやることへ移しました", "保存済み"] {
         let elem = ElementQuery::from_root(&app)
             .match_accessible_role(AccessibleRole::Text)
             .match_accessible_label(text_label)
@@ -550,4 +552,130 @@ fn status_bar_and_min_size_max_font_keep_all_controls_accessible_and_in_bounds()
             .find_first()
             .is_some()
     );
+}
+
+fn dispatch_key_tap(window: &slint::Window, text: impl Into<SharedString>) {
+    let text = text.into();
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+fn dispatch_modified_key(window: &slint::Window, modifier: Key, key: &str) {
+    let mod_text: SharedString = modifier.into();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: mod_text.clone(),
+    });
+    dispatch_key_tap(window, key);
+    window.dispatch_event(WindowEvent::KeyReleased { text: mod_text });
+}
+
+#[test]
+fn sidebar_switches_all_nine_views_and_updates_heading() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    apply_platform(&app);
+    bind_navigation_callbacks(&app);
+    bind_layout_callbacks(&app);
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    let cases = [
+        (ViewKind::Tasks, "やること", Some(Place::Tasks)),
+        (ViewKind::Events, "予定", Some(Place::Events)),
+        (ViewKind::Notes, "メモ", Some(Place::Notes)),
+        (ViewKind::Board, "ボード", Some(Place::Board)),
+        (ViewKind::Focus, "いまの1つ", None),
+        (ViewKind::Search, "さがす", None),
+        (ViewKind::Tidy, "片付けたもの", None),
+        (ViewKind::Settings, "設定", None),
+        (ViewKind::Inbox, "とりあえず", Some(Place::Inbox)),
+    ];
+
+    let bridge = app.global::<Bridge>();
+    for (view, label, expected_place) in cases {
+        let tab = find_single_by_role_and_label(&app, AccessibleRole::Tab, label);
+        tab.invoke_accessible_default_action();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+        assert_eq!(bridge.get_current_view(), view);
+        assert_eq!(bridge.get_current_view_title().as_str(), label);
+        assert_eq!(tab.accessible_checked(), Some(true));
+        if let Some(place) = expected_place {
+            assert_eq!(bridge.get_current_place(), to_ui_place_kind(place));
+        }
+
+        // 中央領域（サイドバー右側）に見出しが表示されていること
+        let center_heading = ElementQuery::from_root(&app)
+            .match_accessible_role(AccessibleRole::Text)
+            .match_accessible_label(label)
+            .find_all()
+            .into_iter()
+            .find(|el| el.absolute_position().x >= 200.0);
+        assert!(
+            center_heading.is_some(),
+            "画面 '{label}' の中央見出しが見つかりません"
+        );
+    }
+}
+
+#[test]
+fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    bind_navigation_callbacks(&app);
+    bind_layout_callbacks(&app);
+    app.window().set_size(PhysicalSize::new(960, 640));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    let bridge = app.global::<Bridge>();
+
+    // 1 文字だけの数字キー（修飾キーなし）では切り替わらない（SPEC §6.1）
+    bridge.set_is_macos(false);
+    dispatch_key_tap(app.window(), "2");
+    assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
+
+    // Windows / Linux モード: Ctrl+1〜5 で 5 つの場所へ移動
+    let shortcut_targets = [
+        ("2", ViewKind::Tasks, "やること"),
+        ("3", ViewKind::Events, "予定"),
+        ("4", ViewKind::Notes, "メモ"),
+        ("5", ViewKind::Board, "ボード"),
+        ("1", ViewKind::Inbox, "とりあえず"),
+    ];
+    for (digit, expected_view, expected_title) in shortcut_targets {
+        dispatch_modified_key(app.window(), Key::Control, digit);
+        assert_eq!(bridge.get_current_view(), expected_view);
+        assert_eq!(bridge.get_current_view_title().as_str(), expected_title);
+    }
+    // 非 macOS で Meta+3 を押しても反応しない
+    dispatch_modified_key(app.window(), Key::Meta, "3");
+    assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
+
+    // macOS モード: ⌘ (Meta)+1〜5 で 5 つの場所へ移動
+    bridge.set_is_macos(true);
+    for (digit, expected_view, expected_title) in shortcut_targets {
+        dispatch_modified_key(app.window(), Key::Meta, digit);
+        assert_eq!(bridge.get_current_view(), expected_view);
+        assert_eq!(bridge.get_current_view_title().as_str(), expected_title);
+    }
+    // macOS で Ctrl+3 を押しても反応しない
+    dispatch_modified_key(app.window(), Key::Control, "3");
+    assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
+
+    // 狭い 1 列表示でカードが開いているときに ⌘+3 を押すと、カードが閉じて「予定」の見出しが出る
+    bridge.invoke_open_card(99);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(app.get_is_narrow() && app.get_is_detail_open());
+    dispatch_modified_key(app.window(), Key::Meta, "3");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert_eq!(bridge.get_current_view(), ViewKind::Events);
+    assert!(!app.get_is_detail_open());
+
+    // カードを開いた状態で Esc を押すとカードの中身が閉じる（SPEC §6.1）
+    bridge.invoke_open_card(100);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(app.get_is_detail_open());
+    dispatch_key_tap(app.window(), Key::Escape);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(!app.get_is_detail_open());
 }

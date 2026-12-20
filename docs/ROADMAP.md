@@ -71,7 +71,7 @@
 ### app
 - [x] 1-7 `fuda-app` を作る。`build.rs`、`ui/app.slint`、`ui/theme.slint`（3つの配色、4つの文字の大きさ）、`ui/bridge.slint`。（`crates/fuda-app` を workspace に追加し、debug 限定 `with_debug_info(true)` の `build.rs`、SPEC §7.1〜§7.5 の 3 配色・7 カード色・4 文字サイズ・動きトークンを持つ `ui/theme.slint`、`ui/bridge.slint`、`ui/app.slint`、独立ファイル同梱の BIZ UDPゴシック＋`OFL.txt` と `src/fonts.rs`、`src/bridge.rs`、`src/main.rs`、ヘッドレス UI テスト＋フォントテスト 10 件、実機起動・Slint MCP スクリーンショット検証まで完了）
 - [x] 1-8 全体の配置（§5.1）: サイドバー、中央、右のパネル、状態バー。狭いときの1列表示。（`ui/components/{button,sidebar,detail_panel,status_bar}.slint` と `ui/app.slint` に SPEC §5.1 の全体配置［左サイドバー 9 項目・現在地背景色＋左太線・中央一覧・カード開放時の右パネル・下部状態バー・幅 1100px 未満または文字「特大」以上での 1 列表示＋「← 一覧に戻る」］を実装し、ヘッドレス UI テスト＋実機 MCP スクリーンショットで 960×640・26px 含む無破綻と a11y を確認済み）
-- [ ] 1-9 サイドバーで画面を切り替える（中身はまだ空でよい。見出しだけ）。Ctrl/⌘+1〜5。
+- [x] 1-9 サイドバーで画面を切り替える（中身はまだ空でよい。見出しだけ）。Ctrl/⌘+1〜5。（`ui/app.slint` にルート `FocusScope` と `capture-key-pressed`［macOS は `⌘+1〜5`、Windows/Linux は `Ctrl+1〜5`、1 文字単独キー非反応、`Esc` でカード閉鎖］、`src/bridge.rs` に `apply_platform`・`bind_navigation_callbacks`［9 画面の見出し切替・狭い表示時のカード自動閉鎖］を実装し、ヘッドレス UI テスト 2 件追加・全 123 件通過・実機 MCP での画面切替＋スクリーンショット確認済み）
 - [ ] 1-10 `resume.rs`: 前回の画面・カード・ウィンドウの大きさを覚えて戻す。
 - [ ] 1-11 `history.rs`: 元に戻す／やり直す（Ctrl/⌘+Z, Ctrl/⌘+Shift+Z）。状態バーの［元に戻す］。
 - [ ] 1-12 `autosave.rs`: 300ms 待って保存する しくみ。状態バーの「保存済み」。

@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-8（SPEC §5.1 全体の配置: サイドバー・中央・右のパネル・状態バー・狭いときの 1 列表示）完了。次は Phase 1-9（サイドバーで画面を切り替える・見出し表示・`Ctrl/⌘+1〜5` ショートカット）へ進む。
+Phase 1-9（サイドバーでの 9 画面切替・見出し表示・`Ctrl/⌘+1〜5` ショートカット）完了。次は Phase 1-10（`resume.rs`: 前回の画面・カード・ウィンドウの大きさを DB に保存して復元）へ進む（着手前にデータ保存先の解決方針を確認する）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-9（サイドバーから 9 画面を切り替えられるようにし、各画面の見出し表示と `Ctrl/⌘+1〜5` ショートカットを実装する）を実施する。
+ROADMAP Phase 1-10（`resume.rs`: DB 接続をアプリ起動へ繋ぎ、前回の画面・カード・ウィンドウの大きさを保存・復元する。着手前にデータ保存先解決の `directories` 採否［`MPL-2.0` 回避］を確定する）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-app/ui/components/` に共通部品 `button.slint`（`FudaButton`: 44×44px 以上・3px フォーカス枠・`border-control`・a11y 契約完備）、`sidebar.slint`（上 5 場所大／下 4 画面小・選択背景＋左 4px 太線＋太字）、`detail_panel.slint`（通常時［閉じる］／狭い時［← 一覧に戻る］）、`status_bar.slint`（メッセージ・［元に戻す］・［閉じる］・右端「保存済み」）を実装し、`ui/app.slint` を SPEC §5.1 の全体配置へ更新した。
-- 幅 1100 論理px 未満または文字サイズ「特大」以上での 1 列表示（右パネルが中央を置き換え）を実装し、ルート `VerticalLayout` の座標・寸法明示で Slint の `is-narrow` バインディングループ警告を解消した。また実機 MCP スクリーンショット確認で見つかった `StatusBar` の縦伸びを `vertical-stretch: 0` で修正し、高さアサート付きヘッドレス UI テストを追加した。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（全 121 件）、および実機起動＋Slint MCP（9 項目 `Tab` の a11y・サイズ 44px 以上・修正後スクリーンショット目視）を確認し、`docs/ROADMAP.md` の `1-8` を完了（`[x]`）にした。
+- `crates/fuda-app/ui/bridge.slint` に `is-macos` を追加し、`ui/app.slint` をルート `FocusScope`（`init => { root-focus.focus(); }`、`focus-on-click: false`）で包んで SPEC §6.1 の `Ctrl/⌘+1〜5`（OS ごとの主修飾キー厳密判定・1 文字単独キー禁止）および `Esc`（開いているカードの中身を閉じる）を実装した。
+- `crates/fuda-app/src/bridge.rs` に `apply_platform`・`bind_navigation_callbacks`（サイドバー 9 画面の見出し切替、狭い 1 列表示でカードが開いていた場合は移先見出しが見えるよう自動閉鎖）を実装し、`src/main.rs` へ接続した。
+- `crates/fuda-app/src/ui_tests.rs` に 9 画面切替・両 OS 修飾キーの `Ctrl/⌘+1〜5`・単発数字非反応・狭い表示中の画面切替・`Esc` 閉鎖のテストを追加し、`cargo fmt`・`cargo clippy -D warnings`・`cargo test --workspace`（全 123 件）・実機 MCP 操作＆スクリーンショット確認を完了し、`docs/ROADMAP.md` の `1-9` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-9（グローバルショートカットと画面切替の設計）:
+  - `Bridge.is-macos`（`cfg!(target_os = "macos")`）で OS の主修飾キーを厳密に分け、macOS は `⌘`（`event.modifiers.meta`）のみ、Windows/Linux は `Ctrl`（`event.modifiers.control`）のみで `1〜5` へ反応させ、修飾キーなし・`Alt`/`Shift` 併用の誤発火を防ぐ構成とした（ヘッドレス UI テストで両 OS パターンを検証可能）。
+  - `AppWindow` のルート `FocusScope` は `init => { root-focus.focus(); }` で起動直後からキーボードショートカットを受けられるようにし、`focus-on-click: false` にして背景クリックで意図せずフォーカスが外れないようにした。
+  - 狭い 1 列表示中に別画面へ切り替えたときは開いていた右パネルを自動的に閉じ、移動先の画面見出しが必ず見えるようにした。
 
 - 2026-12-20 Phase 1-8（全体配置と Slint レイアウト規約）:
   - `AppWindow` の `is-narrow`（`self.width < Theme.narrow-threshold || Theme.is-xlarge-or-more`）で子レイアウトを切り替える場合、ルート `VerticalLayout` に `x: 0px; y: 0px; width: 100%; height: 100%;` を明示してレイアウト最小幅から `Window.width` へのバインディングループを断つ（最小寸法は `Window` の `min-width` / `min-height` で保証する）。
