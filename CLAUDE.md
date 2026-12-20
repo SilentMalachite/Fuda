@@ -55,7 +55,7 @@
 | エラー | `thiserror`（core）、`anyhow`（app） | |
 | 書き出し | `serde`、`serde_json` | |
 | さがす の正規化 | `unicode-normalization` | SPEC §8.6 |
-| 保存場所 | `directories` | |
+| 保存場所 | OS 標準の環境変数で直接解決（`resume::resolve_data_dir`） | `MPL-2.0` 依存回避のため `directories` 不使用（`FUDA_DATA_DIR` 上書き対応） |
 | ログ | `tracing`、`tracing-subscriber` | |
 | パソコンの通知 | macOS: `objc2-user-notifications`（`UNUserNotificationCenter`）、Win/Linux: `notify-rust` | Phase 0-9 で確定（macOS は `.app` バンドル必須） |
 | 起動時に動かす | macOS: `objc2-service-management`（`SMAppService`）＋`LaunchAgent`、Win: `windows-sys`、Linux: XDG autostart | Phase 0-10 で確定（`auto-launch` は `MPL-2.0` 依存等のため不採用） |

@@ -610,7 +610,7 @@ Windows・Linux は Ctrl、macOS は ⌘。
 
 ### 8.1 保存場所
 
-- OS の標準のアプリデータの場所（`directories` クレートの `ProjectDirs`）。例: macOS `~/Library/Application Support/fuda/`、Windows `%APPDATA%\fuda\`。
+- OS の標準のアプリデータの場所を環境変数から直接解決する（`MPL-2.0` 依存回避のため `directories` クレート不使用。テスト・隔離起動時は `FUDA_DATA_DIR` を最優先）。例: macOS `~/Library/Application Support/fuda/`、Windows `%APPDATA%\fuda\`、Linux `$XDG_DATA_HOME/fuda/`（未設定時 `~/.local/share/fuda/`）。
 - ファイル:
   - `fuda.sqlite3` — 本体
   - `fuda.lock` — 二重起動を防ぐロック（macOS / Linux ではローカル通信用の `fuda.ipc` も同じ場所に置く）

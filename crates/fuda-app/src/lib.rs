@@ -7,6 +7,7 @@
 
 pub mod bridge;
 pub mod fonts;
+pub mod resume;
 
 // Slint が生成するコード内部では `.unwrap()` 等が使われるため生成領域のみ許可する
 #[allow(clippy::unwrap_used, clippy::expect_used)]

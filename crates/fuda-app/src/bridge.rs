@@ -1,8 +1,15 @@
 //! Slint の `global Bridge` / `global Theme` と `fuda-core` の型変換・橋渡し（SPEC §9.2, §9.4）。
 
-use fuda_core::{AppSettings, CardColor, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use fuda_core::repo::cards;
+use fuda_core::{
+    AppSettings, CardColor, Connection, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind,
+};
 use slint::ComponentHandle;
 
+use crate::resume;
 use crate::ui::{
     AppWindow, Bridge, CardColorKind, FontSizeKind, PlaceKind, Theme, ThemeKind as UiThemeKind,
     ViewKind,
@@ -207,44 +214,97 @@ pub fn bind_appearance_callbacks(app: &AppWindow) {
     }
 }
 
-/// サイドバーおよびショートカットからの画面切替コールバックを接続する
-pub fn bind_navigation_callbacks(app: &AppWindow) {
+/// 保存エラー時に状態バーへ分かりやすいメッセージを出す（SPEC §6.5）
+fn report_save_error(app: &AppWindow, context: &str, err: &anyhow::Error) {
+    eprintln!("エラー: {context}: {err}");
+    let bridge = app.global::<Bridge>();
+    bridge.set_status_message("保存できませんでした。もう一度ためしてください。".into());
+    bridge.set_status_can_undo(false);
+}
+
+/// サイドバーおよびショートカットからの画面切替コールバックを接続し、前回の画面を保存する
+pub fn bind_navigation_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
     let bridge = app.global::<Bridge>();
     let weak = app.as_weak();
     bridge.on_select_view(move |view| {
         if let Some(window) = weak.upgrade() {
             apply_current_view(&window, view);
             // 狭い 1 列表示でカードが開いていた場合は、移った先の画面見出しが見えるよう閉じる
-            if window.get_is_narrow() && window.get_is_detail_open() {
+            let closed_card = if window.get_is_narrow() && window.get_is_detail_open() {
                 let b = window.global::<Bridge>();
                 b.set_opened_card_id(-1);
                 b.set_opened_card_title("".into());
+                true
+            } else {
+                false
+            };
+
+            let save_result = {
+                let db = conn.borrow();
+                let view_res = resume::save_view(&db, view);
+                let card_res = if closed_card {
+                    resume::save_opened_card(&db, None)
+                } else {
+                    Ok(())
+                };
+                let _ = resume::save_current_window_bounds(&window, &db);
+                view_res.and(card_res)
+            };
+            if let Err(err) = save_result {
+                report_save_error(&window, "画面切替状態の保存", &err);
             }
         }
     });
 }
 
-/// 全体配置の基本操作（カード開閉・状態バーの閉じる）を接続する
-pub fn bind_layout_callbacks(app: &AppWindow) {
+/// 全体配置の基本操作（カード開閉・状態バーの閉じる）を接続し、開いたカード ID を保存する
+pub fn bind_layout_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
     let bridge = app.global::<Bridge>();
 
     {
         let weak = app.as_weak();
+        let conn = Rc::clone(&conn);
         bridge.on_open_card(move |card_id| {
             if let Some(window) = weak.upgrade() {
+                let (fetched_title, save_result) = {
+                    let db = conn.borrow();
+                    let fetched_title = cards::get_card(&db, i64::from(card_id))
+                        .ok()
+                        .flatten()
+                        .map(|c| c.title);
+                    let res = resume::save_opened_card(&db, Some(i64::from(card_id)));
+                    let _ = resume::save_current_window_bounds(&window, &db);
+                    (fetched_title, res)
+                };
                 let b = window.global::<Bridge>();
                 b.set_opened_card_id(card_id);
+                if let Some(title) = fetched_title {
+                    b.set_opened_card_title(title.into());
+                }
+                if let Err(err) = save_result {
+                    report_save_error(&window, "開いているカードの保存", &err);
+                }
             }
         });
     }
 
     {
         let weak = app.as_weak();
+        let conn = Rc::clone(&conn);
         bridge.on_close_card(move || {
             if let Some(window) = weak.upgrade() {
                 let b = window.global::<Bridge>();
                 b.set_opened_card_id(-1);
                 b.set_opened_card_title("".into());
+                let save_result = {
+                    let db = conn.borrow();
+                    let res = resume::save_opened_card(&db, None);
+                    let _ = resume::save_current_window_bounds(&window, &db);
+                    res
+                };
+                if let Err(err) = save_result {
+                    report_save_error(&window, "カードを閉じた状態の保存", &err);
+                }
             }
         });
     }

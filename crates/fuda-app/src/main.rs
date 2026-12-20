@@ -2,10 +2,14 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use fuda_app::bridge;
 use fuda_app::fonts;
+use fuda_app::resume;
 use fuda_app::ui::AppWindow;
-use fuda_core::AppSettings;
+use fuda_core::{Clock, SystemClock, db};
 use slint::ComponentHandle;
 
 /// フォント登録前に Slint のバックエンドを初期化する。
@@ -28,15 +32,25 @@ fn main() -> anyhow::Result<()> {
         eprintln!("警告: 同梱フォントを読み込めず既定フォントにフォールバックします: {err}");
     }
 
+    let data_dir = resume::resolve_data_dir();
+    let db_path = resume::db_file_path(&data_dir);
+    let clock = SystemClock;
+    let conn = db::open_file(&db_path, clock.now_utc_ms())?;
+
     let app = AppWindow::new()?;
-    let settings = AppSettings::default();
     bridge::apply_platform(&app);
-    bridge::apply_appearance(&app, &settings);
-    bridge::apply_current_view(&app, bridge::to_ui_view_kind(settings.resume_view));
+    resume::restore_on_startup(&app, &conn)?;
+
+    let conn = Rc::new(RefCell::new(conn));
     bridge::bind_appearance_callbacks(&app);
-    bridge::bind_navigation_callbacks(&app);
-    bridge::bind_layout_callbacks(&app);
+    bridge::bind_navigation_callbacks(&app, Rc::clone(&conn));
+    bridge::bind_layout_callbacks(&app, Rc::clone(&conn));
+    resume::bind_window_close_save(&app, Rc::clone(&conn));
 
     app.run()?;
+
+    if let Err(err) = resume::save_current_window_bounds(&app, &conn.borrow()) {
+        eprintln!("警告: 終了後のウィンドウ寸法の保存に失敗しました: {err}");
+    }
     Ok(())
 }

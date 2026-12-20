@@ -14,6 +14,7 @@ pub mod service;
 
 pub use command::{ActionResult, Command};
 pub use dates::{Clock, FixedClock, OffsetClock, SystemClock};
+pub use rusqlite::Connection;
 
 pub use error::{CoreError, CoreResult};
 pub use model::{

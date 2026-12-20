@@ -2,10 +2,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
-use fuda_core::{AppSettings, CardColor, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind};
+use fuda_core::repo::settings;
+use fuda_core::{
+    AppSettings, CardColor, Clock, Connection, FixedClock, FontSize, Place, ResumeView,
+    ThemeKind as CoreThemeKind, db,
+};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::{Key, WindowEvent};
 use slint::{Color, ComponentHandle, PhysicalSize, SharedString};
@@ -34,6 +39,12 @@ fn ensure_testing_backend_initialized() {
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb_u8(r, g, b)
+}
+
+fn open_test_db() -> Rc<RefCell<Connection>> {
+    let clock = FixedClock::parse_local("2026-11-19 09:00").unwrap();
+    let conn = db::open_in_memory(clock.now_utc_ms()).expect("テスト用 DB の初期化に失敗");
+    Rc::new(RefCell::new(conn))
 }
 
 #[test]
@@ -339,7 +350,8 @@ fn assert_within_window(elem: &ElementHandle, max_w: f32, max_h: f32, label: &st
 fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    bind_layout_callbacks(&app);
+    let conn = open_test_db();
+    bind_layout_callbacks(&app, Rc::clone(&conn));
     app.window().set_size(PhysicalSize::new(1280, 800));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
@@ -438,7 +450,8 @@ fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
 fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    bind_layout_callbacks(&app);
+    let conn = open_test_db();
+    bind_layout_callbacks(&app, Rc::clone(&conn));
 
     // 条件 1: 幅 1100px 未満（960×640・標準 16px）は狭い 1 列表示（SPEC §5.1）
     app.window().set_size(PhysicalSize::new(960, 640));
@@ -497,7 +510,8 @@ fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
 fn status_bar_and_min_size_max_font_keep_all_controls_accessible_and_in_bounds() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    bind_layout_callbacks(&app);
+    let conn = open_test_db();
+    bind_layout_callbacks(&app, Rc::clone(&conn));
     app.global::<Theme>().set_font_size_kind(FontSizeKind::Max);
     app.window().set_size(PhysicalSize::new(960, 640));
 
@@ -573,9 +587,10 @@ fn dispatch_modified_key(window: &slint::Window, modifier: Key, key: &str) {
 fn sidebar_switches_all_nine_views_and_updates_heading() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    let conn = open_test_db();
     apply_platform(&app);
-    bind_navigation_callbacks(&app);
-    bind_layout_callbacks(&app);
+    bind_navigation_callbacks(&app, Rc::clone(&conn));
+    bind_layout_callbacks(&app, Rc::clone(&conn));
     app.window().set_size(PhysicalSize::new(1280, 800));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
@@ -615,6 +630,10 @@ fn sidebar_switches_all_nine_views_and_updates_heading() {
             center_heading.is_some(),
             "画面 '{label}' の中央見出しが見つかりません"
         );
+        assert_eq!(
+            settings::get_resume_view(&conn.borrow()).unwrap(),
+            from_ui_view_kind(view)
+        );
     }
 }
 
@@ -622,8 +641,9 @@ fn sidebar_switches_all_nine_views_and_updates_heading() {
 fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    bind_navigation_callbacks(&app);
-    bind_layout_callbacks(&app);
+    let conn = open_test_db();
+    bind_navigation_callbacks(&app, Rc::clone(&conn));
+    bind_layout_callbacks(&app, Rc::clone(&conn));
     app.window().set_size(PhysicalSize::new(960, 640));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
