@@ -16,6 +16,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::{Key, WindowEvent};
 use slint::{Color, ComponentHandle, PhysicalSize, SharedString};
 
+use crate::autosave::AutosaveController;
 use crate::bridge::{
     apply_appearance, apply_current_view, apply_platform, bind_appearance_callbacks,
     bind_history_callbacks, bind_layout_callbacks, bind_navigation_callbacks, from_ui_card_color,
@@ -43,10 +44,32 @@ fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb_u8(r, g, b)
 }
 
-fn open_test_db() -> Rc<RefCell<Connection>> {
-    let clock = FixedClock::parse_local("2026-11-19 09:00").unwrap();
-    let conn = db::open_in_memory(clock.now_utc_ms()).expect("テスト用 DB の初期化に失敗");
-    Rc::new(RefCell::new(conn))
+struct TestRuntime {
+    conn: Rc<RefCell<Connection>>,
+    history: Rc<RefCell<History>>,
+    clock: Rc<dyn Clock>,
+    autosave: Rc<AutosaveController>,
+}
+
+fn setup_test_runtime(app: &AppWindow) -> TestRuntime {
+    let clock_val = FixedClock::parse_local("2026-11-19 09:00").unwrap();
+    let conn = Rc::new(RefCell::new(
+        db::open_in_memory(clock_val.now_utc_ms()).expect("テスト用 DB の初期化に失敗"),
+    ));
+    let history = Rc::new(RefCell::new(History::new()));
+    let clock: Rc<dyn Clock> = Rc::new(clock_val);
+    let autosave = AutosaveController::new(
+        app,
+        Rc::clone(&conn),
+        Rc::clone(&history),
+        Rc::clone(&clock),
+    );
+    TestRuntime {
+        conn,
+        history,
+        clock,
+        autosave,
+    }
 }
 
 #[test]
@@ -352,8 +375,8 @@ fn assert_within_window(elem: &ElementHandle, max_w: f32, max_h: f32, label: &st
 fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    let conn = open_test_db();
-    bind_layout_callbacks(&app, Rc::clone(&conn));
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
     app.window().set_size(PhysicalSize::new(1280, 800));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
@@ -452,8 +475,8 @@ fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
 fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    let conn = open_test_db();
-    bind_layout_callbacks(&app, Rc::clone(&conn));
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
 
     // 条件 1: 幅 1100px 未満（960×640・標準 16px）は狭い 1 列表示（SPEC §5.1）
     app.window().set_size(PhysicalSize::new(960, 640));
@@ -512,8 +535,8 @@ fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
 fn status_bar_and_min_size_max_font_keep_all_controls_accessible_and_in_bounds() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    let conn = open_test_db();
-    bind_layout_callbacks(&app, Rc::clone(&conn));
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
     app.global::<Theme>().set_font_size_kind(FontSizeKind::Max);
     app.window().set_size(PhysicalSize::new(960, 640));
 
@@ -589,10 +612,11 @@ fn dispatch_modified_key(window: &slint::Window, modifier: Key, key: &str) {
 fn sidebar_switches_all_nine_views_and_updates_heading() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    let conn = open_test_db();
+    let rt = setup_test_runtime(&app);
+    let conn = Rc::clone(&rt.conn);
     apply_platform(&app);
-    bind_navigation_callbacks(&app, Rc::clone(&conn));
-    bind_layout_callbacks(&app, Rc::clone(&conn));
+    bind_navigation_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
+    bind_layout_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
     app.window().set_size(PhysicalSize::new(1280, 800));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
@@ -643,9 +667,9 @@ fn sidebar_switches_all_nine_views_and_updates_heading() {
 fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    let conn = open_test_db();
-    bind_navigation_callbacks(&app, Rc::clone(&conn));
-    bind_layout_callbacks(&app, Rc::clone(&conn));
+    let rt = setup_test_runtime(&app);
+    bind_navigation_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
+    bind_layout_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
     app.window().set_size(PhysicalSize::new(960, 640));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
@@ -720,19 +744,27 @@ fn dispatch_modified_shift_key(window: &slint::Window, modifier: Key, key: &str)
 fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    let conn = open_test_db();
-    let history = Rc::new(RefCell::new(History::new()));
-    let clock = FixedClock::parse_local("2026-11-19 09:00").unwrap();
+    let TestRuntime {
+        conn,
+        history,
+        clock,
+        autosave,
+    } = setup_test_runtime(&app);
 
-    bind_layout_callbacks(&app, Rc::clone(&conn));
-    bind_history_callbacks(&app, Rc::clone(&conn), Rc::clone(&history));
+    bind_layout_callbacks(&app, Rc::clone(&conn), Rc::clone(&autosave));
+    bind_history_callbacks(
+        &app,
+        Rc::clone(&conn),
+        Rc::clone(&history),
+        Rc::clone(&autosave),
+    );
     app.window().set_size(PhysicalSize::new(1280, 800));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
     // 操作 1: カード作成 + 操作 2: タイトル編集を履歴へ積む
     let created = service::create_card(
         &mut conn.borrow_mut(),
-        &clock,
+        clock.as_ref(),
         CreateCardInput::new(Place::Inbox, "買い物"),
     )
     .unwrap();
@@ -744,7 +776,7 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
 
     let edited = service::update_card_text(
         &mut conn.borrow_mut(),
-        &clock,
+        clock.as_ref(),
         card_id,
         "買い物（牛乳）".to_owned(),
         "駅前の店".to_owned(),

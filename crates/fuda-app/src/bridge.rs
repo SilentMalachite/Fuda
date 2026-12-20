@@ -10,6 +10,7 @@ use fuda_core::{
 };
 use slint::ComponentHandle;
 
+use crate::autosave::AutosaveController;
 use crate::history::History;
 use crate::resume;
 use crate::ui::{
@@ -225,10 +226,15 @@ fn report_save_error(app: &AppWindow, context: &str, err: &anyhow::Error) {
 }
 
 /// サイドバーおよびショートカットからの画面切替コールバックを接続し、前回の画面を保存する
-pub fn bind_navigation_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
+pub fn bind_navigation_callbacks(
+    app: &AppWindow,
+    conn: Rc<RefCell<Connection>>,
+    autosave: Rc<AutosaveController>,
+) {
     let bridge = app.global::<Bridge>();
     let weak = app.as_weak();
     bridge.on_select_view(move |view| {
+        autosave.finish_editing_session();
         if let Some(window) = weak.upgrade() {
             apply_current_view(&window, view);
             // 狭い 1 列表示でカードが開いていた場合は、移った先の画面見出しが見えるよう閉じる
@@ -260,13 +266,19 @@ pub fn bind_navigation_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
 }
 
 /// 全体配置の基本操作（カード開閉・状態バーの閉じる）を接続し、開いたカード ID を保存する
-pub fn bind_layout_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
+pub fn bind_layout_callbacks(
+    app: &AppWindow,
+    conn: Rc<RefCell<Connection>>,
+    autosave: Rc<AutosaveController>,
+) {
     let bridge = app.global::<Bridge>();
 
     {
         let weak = app.as_weak();
         let conn = Rc::clone(&conn);
+        let autosave = Rc::clone(&autosave);
         bridge.on_open_card(move |card_id| {
+            autosave.finish_editing_session();
             if let Some(window) = weak.upgrade() {
                 let (fetched_title, save_result) = {
                     let db = conn.borrow();
@@ -293,7 +305,9 @@ pub fn bind_layout_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
     {
         let weak = app.as_weak();
         let conn = Rc::clone(&conn);
+        let autosave = Rc::clone(&autosave);
         bridge.on_close_card(move || {
+            autosave.finish_editing_session();
             if let Some(window) = weak.upgrade() {
                 let b = window.global::<Bridge>();
                 b.set_opened_card_id(-1);
@@ -370,6 +384,7 @@ pub fn bind_history_callbacks(
     app: &AppWindow,
     conn: Rc<RefCell<Connection>>,
     history: Rc<RefCell<History>>,
+    autosave: Rc<AutosaveController>,
 ) {
     let bridge = app.global::<Bridge>();
 
@@ -377,7 +392,9 @@ pub fn bind_history_callbacks(
         let weak = app.as_weak();
         let conn = Rc::clone(&conn);
         let history = Rc::clone(&history);
+        let autosave = Rc::clone(&autosave);
         bridge.on_undo(move || {
+            autosave.finish_editing_session();
             let Some(window) = weak.upgrade() else {
                 return;
             };
@@ -410,7 +427,9 @@ pub fn bind_history_callbacks(
         let weak = app.as_weak();
         let conn = Rc::clone(&conn);
         let history = Rc::clone(&history);
+        let autosave = Rc::clone(&autosave);
         bridge.on_redo(move || {
+            autosave.finish_editing_session();
             let Some(window) = weak.upgrade() else {
                 return;
             };

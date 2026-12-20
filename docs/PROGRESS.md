@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-11（`history.rs`: 元に戻す／やり直す［最大 100］、`Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`・Windows `Ctrl+Y`、状態バー［元に戻す］）完了。次は Phase 1-12（`autosave.rs`: 300ms 待って保存するしくみ・状態バー「保存済み」）へ進む。
+Phase 1-12（`autosave.rs`: `slint::Timer` 300ms 自動保存・1 欄 1 単位の Undo まとめ・状態バー「保存済み」・終了／切替時フラッシュ）完了。次は Phase 1 最後のタスク 1-13（設定画面の「見た目」: 文字の大きさ・配色・動きを減らす、§5.12）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-12（`autosave.rs`: `slint::Timer` で 300ms 待って自動保存し、連続入力を 1 欄 1 単位で `History` へまとめ、終了時・フォーカス喪失時に取りこぼしなくフラッシュするしくみと状態バー「保存済み」表示を実装する）を実施する。
+ROADMAP Phase 1-13（設定画面の「見た目」だけ：文字の大きさ［標準/大/特大/最大］・配色［やさしい/くらい/はっきり］・動きを減らす［オン/オフ］を実装し、変更即反映＋DB 永続化＋再起動復元と Phase 1 完了条件の最終確認を行う）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-app/src/history.rs` に最大 100 操作を保持する `History`（`push`・`push_or_merge_text_edit`・エラー時スタック非破壊の `undo`/`redo`・`clear`・単体テスト 4 件）を実装した。
-- `crates/fuda-app/ui/bridge.slint` に `text-input-editing` を追加し、`ui/app.slint` に `Ctrl/⌘+Z`（元に戻す）・`Ctrl/⌘+Shift+Z` および Windows/Linux の `Ctrl+Y`（やり直す）ショートカットを実装した（文字入力欄編集中の優先ガードおよび 1 文字単独キー禁止を徹底）。
-- `crates/fuda-app/src/bridge.rs` と `src/main.rs` に `record_command`・`bind_history_callbacks`（状態バー［元に戻す］表示と開いているカードのタイトル同期／削除時自動閉鎖）を接続し、`ui_tests.rs` に両 OS ショートカット・状態バーボタン・入力欄優先ガードのテストを追加して `cargo fmt`・`cargo clippy -D warnings`・`cargo test --workspace`（全 132 件）を通過させ、`docs/ROADMAP.md` の `1-11` を完了（`[x]`）にした。
+- `crates/fuda-app/src/autosave.rs` に `AutosaveController`（`slint::Timer` の 300ms 単発デバウンス、同じ欄の連続自動保存を 1 つの `Command::UpdateCardText` へ集約して欄離脱／別カード切替／終了時に 1 単位で `History` へ積む仕組み、元値復帰時の空履歴抑止、保存失敗時の下書き保持と状態バーエラー通知、1 秒以上時のみ「保存中…」表示のしきい値関数）とモック時間テスト 4 件を実装した。
+- `crates/fuda-app/src/bridge.rs`・`src/resume.rs`・`src/main.rs` へ `AutosaveController` を接続し、画面切替・カード開閉・Undo/Redo・ウィンドウ閉鎖要求・`app.run()` 終了直後に未保存入力を取りこぼしなくフラッシュする経路を整備した。
+- `cargo fmt`・`cargo clippy -D warnings`・`cargo test --workspace`（全 136 件）通過を確認し、`docs/ROADMAP.md` の `1-12` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-12（`autosave.rs` の 300ms デバウンスと 1 欄 1 単位 Undo 設計）:
+  - 入力中の 300ms 自動保存では `service::update_card_text` で DB へ即座に永続化しつつ、返却された `Command` を `AutosaveController` 内の `session_command` へ `try_merge_text_edit` で集約し、欄のフォーカス喪失・別カード切替・画面切替・Undo/Redo・アプリ終了時の `finish_editing_session()` で実質差分がある場合のみ 1 単位として `History` へ積む設計とした（SPEC §6.4, §10.2）。
+  - 状態バー右端の「保存済み」は入力や 300ms 保存のたびに書き換えず、1 秒以上（`SAVING_INDICATOR_THRESHOLD`）かかったときだけ「保存中…」へ切り替える規則を `save_status_label_for_elapsed` として明文化した（SPEC §6.5）。
+  - `AutosaveController` は `Rc<dyn Clock>` を受け取り、時刻依存テストも `FixedClock`＋`mock_elapsed_time` で実時間待ちなしに決定的に検証できる構成とした。
 
 - 2026-12-20 Phase 1-11（`history.rs` と Undo / Redo ショートカット設計）:
   - `History::undo` / `redo` は `Command::undo` / `redo` の DB トランザクションが成功したときだけスタックを移動させ、失敗時はスタックを壊さずに状態バーへエラーメッセージを出す安全設計とした。

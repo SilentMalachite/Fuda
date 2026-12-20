@@ -5,6 +5,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod autosave;
 pub mod bridge;
 pub mod fonts;
 pub mod history;

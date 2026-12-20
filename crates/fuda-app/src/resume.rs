@@ -12,6 +12,7 @@ use fuda_core::repo::{cards, settings};
 use fuda_core::{AppSettings, Connection, WindowBounds};
 use slint::{CloseRequestResponse, ComponentHandle, LogicalSize};
 
+use crate::autosave::AutosaveController;
 use crate::bridge::{apply_appearance, apply_current_view, from_ui_view_kind, to_ui_view_kind};
 use crate::ui::{AppWindow, Bridge, ViewKind};
 
@@ -215,10 +216,15 @@ pub fn save_current_window_bounds(
     Ok(Some(bounds))
 }
 
-/// ウィンドウを閉じる直前に現在のウィンドウ寸法を保存するフックを登録する
-pub fn bind_window_close_save(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
+/// ウィンドウを閉じる直前に未保存の自動保存を確定し、現在のウィンドウ寸法を保存するフックを登録する
+pub fn bind_window_close_save(
+    app: &AppWindow,
+    conn: Rc<RefCell<Connection>>,
+    autosave: Rc<AutosaveController>,
+) {
     let weak = app.as_weak();
     app.window().on_close_requested(move || {
+        autosave.finish_editing_session();
         if let Some(window) = weak.upgrade()
             && let Err(err) = save_current_window_bounds(&window, &conn.borrow())
         {

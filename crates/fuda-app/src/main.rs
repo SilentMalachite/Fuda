@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use fuda_app::autosave::AutosaveController;
 use fuda_app::bridge;
 use fuda_app::fonts;
 use fuda_app::history::History;
@@ -35,7 +36,7 @@ fn main() -> anyhow::Result<()> {
 
     let data_dir = resume::resolve_data_dir();
     let db_path = resume::db_file_path(&data_dir);
-    let clock = SystemClock;
+    let clock: Rc<dyn Clock> = Rc::new(SystemClock);
     let conn = db::open_file(&db_path, clock.now_utc_ms())?;
 
     let app = AppWindow::new()?;
@@ -44,14 +45,26 @@ fn main() -> anyhow::Result<()> {
 
     let conn = Rc::new(RefCell::new(conn));
     let history = Rc::new(RefCell::new(History::new()));
+    let autosave = AutosaveController::new(
+        &app,
+        Rc::clone(&conn),
+        Rc::clone(&history),
+        Rc::clone(&clock),
+    );
     bridge::bind_appearance_callbacks(&app);
-    bridge::bind_navigation_callbacks(&app, Rc::clone(&conn));
-    bridge::bind_layout_callbacks(&app, Rc::clone(&conn));
-    bridge::bind_history_callbacks(&app, Rc::clone(&conn), Rc::clone(&history));
-    resume::bind_window_close_save(&app, Rc::clone(&conn));
+    bridge::bind_navigation_callbacks(&app, Rc::clone(&conn), Rc::clone(&autosave));
+    bridge::bind_layout_callbacks(&app, Rc::clone(&conn), Rc::clone(&autosave));
+    bridge::bind_history_callbacks(
+        &app,
+        Rc::clone(&conn),
+        Rc::clone(&history),
+        Rc::clone(&autosave),
+    );
+    resume::bind_window_close_save(&app, Rc::clone(&conn), Rc::clone(&autosave));
 
     app.run()?;
 
+    autosave.finish_editing_session();
     if let Err(err) = resume::save_current_window_bounds(&app, &conn.borrow()) {
         eprintln!("警告: 終了後のウィンドウ寸法の保存に失敗しました: {err}");
     }
