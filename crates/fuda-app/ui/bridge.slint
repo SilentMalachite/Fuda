@@ -46,6 +46,9 @@ export global Bridge {
     in property <bool> is-macos: false;
     // 文字入力欄で編集中か（true の間は Ctrl/⌘+Z 等を入力欄自身に優先させる。SPEC §6.1）
     in-out property <bool> text-input-editing: false;
+    // 条件付き表示の領域を閉じる直前に、その中にフォーカスがあるかを確認する。
+    in-out property <bool> detail-focused;
+    in-out property <bool> settings-focused;
 
     // 現在の画面と一覧状態（Rust から流し込む）
     in property <ViewKind> current-view: ViewKind.inbox;
@@ -69,7 +72,9 @@ export global Bridge {
     in property <bool> status-can-undo: false;
     in property <bool> status-can-redo: false;
     in property <string> draft-save-status: @tr("保存済み");
-    out property <string> save-status-text: status-kind == StatusKind.appearance-error ? @tr("未保存") : draft-save-status;
+    out property <string> save-status-text:
+        status-kind == StatusKind.appearance-error || status-kind == StatusKind.save-error
+        || status-kind == StatusKind.close-warning ? @tr("未保存") : draft-save-status;
 
     // 画面遷移・カード操作コールバック
     callback select-view(ViewKind);

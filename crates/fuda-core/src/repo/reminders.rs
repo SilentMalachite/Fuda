@@ -74,13 +74,21 @@ pub fn delete_before_start_by_card(conn: &Connection, card_id: i64) -> CoreResul
 
 /// 指定カードに紐づく表示中／再通知待ちの `reminder_log` 行を削除する（SPEC §8.5 #7）。
 pub fn clear_active_logs_by_card(conn: &Connection, card_id: i64) -> CoreResult<usize> {
-    let affected = conn.execute(
+    Ok(take_active_logs_by_card(conn, card_id)?.len())
+}
+
+/// 「できた」・ゴミ箱・しまうで片付けた記録を Undo 用に返す。
+pub(crate) fn take_active_logs_by_card(
+    conn: &Connection,
+    card_id: i64,
+) -> CoreResult<Vec<ReminderLog>> {
+    let mut stmt = conn.prepare(
         "DELETE FROM reminder_log
          WHERE state IN ('showing', 'again')
-           AND reminder_id IN (SELECT id FROM reminders WHERE card_id = ?1)",
-        [card_id],
+           AND reminder_id IN (SELECT id FROM reminders WHERE card_id = ?1)
+         RETURNING id, reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at",
     )?;
-    Ok(affected)
+    read_logs(stmt.query([card_id])?)
 }
 
 /// 移動で失われる記録だけを取り出す。繰り返し解除時も、単発の予定に引き継ぐ
@@ -103,13 +111,16 @@ pub(crate) fn take_logs_for_move(
                     AND (occurrence_date >= :today OR state IN ('showing', 'again'))))
          RETURNING id, reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at",
     )?;
-    let mut rows = stmt.query(named_params! {
+    read_logs(stmt.query(named_params! {
         ":card_id": card.id,
         ":remove_all": remove_all,
         ":done": card.is_done(),
         ":today": recurrence_removed_on,
         ":card_date": card.date,
-    })?;
+    })?)
+}
+
+fn read_logs(mut rows: rusqlite::Rows<'_>) -> CoreResult<Vec<ReminderLog>> {
     let mut logs = Vec::new();
     while let Some(row) = rows.next()? {
         logs.push(ReminderLog {
@@ -125,7 +136,7 @@ pub(crate) fn take_logs_for_move(
     Ok(logs)
 }
 
-/// ログ ID は別の知らせに再利用され得る。回をキーにし、移動後に記録された状態を優先する。
+/// ログ ID は別の知らせに再利用され得る。回をキーにし、操作後に記録された状態を優先する。
 pub(crate) fn restore_missing_logs(conn: &Connection, logs: &[ReminderLog]) -> CoreResult<()> {
     for log in logs {
         conn.execute(

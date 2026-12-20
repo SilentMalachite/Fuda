@@ -18,6 +18,7 @@ export component DetailPanel inherits Rectangle {
             FudaButton {
                 label: @tr("← 一覧に戻る");
                 a11y-label: @tr("一覧に戻る");
+                focus-changed-event => { Bridge.detail-focused = self.has-focus; }
                 clicked => { Bridge.close-card(); }
             }
         }
@@ -41,6 +42,7 @@ export component DetailPanel inherits Rectangle {
                 label: @tr("閉じる");
                 a11y-label: @tr("カードの中身を閉じる");
                 compact: true;
+                focus-changed-event => { Bridge.detail-focused = self.has-focus; }
                 clicked => { Bridge.close-card(); }
             }
         }

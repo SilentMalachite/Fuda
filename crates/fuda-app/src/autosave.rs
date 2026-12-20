@@ -96,11 +96,17 @@ impl AutosaveController {
             return false;
         }
 
-        // 新しい入力を、以前の警告に対する再クローズで破棄しない。
-        if let Some(window) = self.app_weak.upgrade()
-            && window.global::<Bridge>().get_status_kind() == StatusKind::CloseWarning
-        {
-            show_error(&window, StatusKind::SaveError);
+        if let Some(window) = self.app_weak.upgrade() {
+            let bridge = window.global::<Bridge>();
+            match bridge.get_status_kind() {
+                // 次の Undo は入力中の編集を確定してから行うため、前の操作の案内を消す。
+                StatusKind::Message if !bridge.get_operation_message().is_empty() => {
+                    set_status(&window, "", false);
+                }
+                // 新しい入力を、以前の警告に対する再クローズで破棄しない。
+                StatusKind::CloseWarning => show_error(&window, StatusKind::SaveError),
+                _ => {}
+            }
         }
 
         {
@@ -157,12 +163,10 @@ impl AutosaveController {
                 }
                 if let Some(window) = self.app_weak.upgrade() {
                     let b = window.global::<Bridge>();
-                    if matches!(
-                        b.get_status_kind(),
-                        StatusKind::SaveError
-                            | StatusKind::CloseWarning
-                            | StatusKind::AppearanceError
-                    ) {
+                    if i64::from(b.get_opened_card_id()) == action.value.id {
+                        b.set_opened_card_title(action.value.title.into());
+                    }
+                    if b.get_status_kind() != StatusKind::Message {
                         set_status(&window, "", false);
                     }
                     apply_save_status_text(&window, LABEL_SAVED);

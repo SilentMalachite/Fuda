@@ -180,6 +180,9 @@ pub fn apply_appearance(app: &AppWindow, settings: &AppSettings) {
 /// 現在の表示画面を `global Bridge` へ反映する
 pub fn apply_current_view(app: &AppWindow, view: ViewKind) {
     let bridge = app.global::<Bridge>();
+    if bridge.get_settings_focused() && view != ViewKind::Settings {
+        app.invoke_restore_focus();
+    }
     bridge.set_current_view(view);
     bridge.set_current_view_title(view_title_ja(view).into());
     if let Some(place) = view_to_place_kind(view) {
@@ -204,6 +207,14 @@ fn apply_scroll_motion(reduce: bool) {
             system
         });
     });
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn should_refresh_system_motion(
+    event: &slint::winit_030::winit::event::WindowEvent,
+) -> bool {
+    use slint::winit_030::winit::event::WindowEvent;
+    matches!(event, WindowEvent::Focused(true))
 }
 
 /// メッセージと対応する操作を一緒に更新し、消えるボタンからフォーカスを移す。
@@ -248,11 +259,11 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
 
     apply_scroll_motion(app.global::<Theme>().get_reduce_motion());
 
-    // Windows の winit はウィンドウのフォーカス変更ごとに OS 設定を再読込する。
+    // Windows 版 Slint はウィンドウがフォーカスを得たときだけ OS 設定を再読込する。
     // その直後、次のイベントを処理する前に fuda の設定を重ねる。
     #[cfg(target_os = "windows")]
     {
-        use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+        use slint::winit_030::{EventResult, WinitWindowAccessor};
         let weak = app.as_weak();
         let mut refresh = false;
         app.window().on_winit_window_event(move |_, event| {
@@ -262,7 +273,7 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
                 }
                 apply_scroll_motion(window.global::<Theme>().get_reduce_motion());
             }
-            refresh = matches!(event, winit::event::WindowEvent::Focused(_));
+            refresh = should_refresh_system_motion(event);
             EventResult::Propagate
         });
     }
@@ -315,7 +326,7 @@ fn finish_resume_save(app: &AppWindow, context: &str, result: anyhow::Result<()>
         show_error(app, StatusKind::SaveError);
     } else if matches!(
         app.global::<Bridge>().get_status_kind(),
-        StatusKind::AppearanceError | StatusKind::SaveError
+        StatusKind::AppearanceError | StatusKind::SaveError | StatusKind::OpenError
     ) {
         set_status(app, "", false);
     }
@@ -331,7 +342,7 @@ pub(crate) fn apply_opened_card(app: &AppWindow, card: Option<Card>) -> Option<i
         bridge.set_opened_card_title(card.title.into());
         return Some(card.id);
     }
-    if app.get_is_detail_open() {
+    if bridge.get_detail_focused() {
         app.invoke_restore_focus();
     }
     bridge.set_opened_card_id(-1);

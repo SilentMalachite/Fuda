@@ -27,7 +27,7 @@ export component AppWindow inherits Window {
         root-focus.focus();
     }
 
-    // カードを閉じる前に、破棄されない要素へキーの受け取り先を戻す。
+    // フォーカス中の部品が消える前に、キーの受け取り先を戻す。
     public function restore-focus() {
         root-focus.focus();
     }
@@ -37,12 +37,6 @@ export component AppWindow inherits Window {
         if ((!show-undo && status.undo-focused) || (!show-dismiss && status.dismiss-focused)) {
             root-focus.focus();
         }
-    }
-
-    // 画面切替でフォーカス中の設定項目が消える前に、キーの受け取り先を戻す。
-    function navigate(view: ViewKind) {
-        root-focus.focus();
-        Bridge.select-view(view);
     }
 
     // `is-narrow` が `root.width` を参照するため、ルートコンテナの座標・寸法を明示して
@@ -63,23 +57,23 @@ export component AppWindow inherits Window {
                     // 1〜5: 5 つの場所へ移動（Shift なし）
                     if (!event.modifiers.shift) {
                         if (event.text == "1") {
-                            root.navigate(ViewKind.inbox);
+                            Bridge.select-view(ViewKind.inbox);
                             return EventResult.accept;
                         }
                         if (event.text == "2") {
-                            root.navigate(ViewKind.tasks);
+                            Bridge.select-view(ViewKind.tasks);
                             return EventResult.accept;
                         }
                         if (event.text == "3") {
-                            root.navigate(ViewKind.events);
+                            Bridge.select-view(ViewKind.events);
                             return EventResult.accept;
                         }
                         if (event.text == "4") {
-                            root.navigate(ViewKind.notes);
+                            Bridge.select-view(ViewKind.notes);
                             return EventResult.accept;
                         }
                         if (event.text == "5") {
-                            root.navigate(ViewKind.board);
+                            Bridge.select-view(ViewKind.board);
                             return EventResult.accept;
                         }
                     }

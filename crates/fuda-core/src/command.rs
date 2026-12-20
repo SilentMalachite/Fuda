@@ -91,6 +91,7 @@ pub enum Command {
         before: CardSnapshot,
         after: CardSnapshot,
         focus: Option<FocusChange>,
+        removed_logs: Vec<ReminderLog>,
     },
     /// カードの場所またはボード列の移動。
     MoveCard {
@@ -106,6 +107,7 @@ pub enum Command {
         before: CardSnapshot,
         after: CardSnapshot,
         focus: Option<FocusChange>,
+        removed_logs: Vec<ReminderLog>,
     },
     /// ゴミ箱からカードを戻す。
     RestoreCardFromTrash {
@@ -117,6 +119,7 @@ pub enum Command {
         before: CardSnapshot,
         after: CardSnapshot,
         focus: Option<FocusChange>,
+        removed_logs: Vec<ReminderLog>,
     },
     /// しまったカードを戻す。
     UnarchiveCard {
@@ -184,14 +187,32 @@ impl Command {
             } => {
                 apply_card_text_state(&tx, *card_id, before)?;
             }
-            Self::SetCardDone { before, focus, .. }
-            | Self::MoveCard { before, focus, .. }
-            | Self::TrashCard { before, focus, .. }
-            | Self::ArchiveCard { before, focus, .. } => {
+            Self::SetCardDone {
+                before,
+                focus,
+                removed_logs,
+                ..
+            }
+            | Self::MoveCard {
+                before,
+                focus,
+                removed_logs,
+                ..
+            }
+            | Self::TrashCard {
+                before,
+                focus,
+                removed_logs,
+                ..
+            }
+            | Self::ArchiveCard {
+                before,
+                focus,
+                removed_logs,
+                ..
+            } => {
                 restore_card_snapshot(&tx, before)?;
-                if let Self::MoveCard { removed_logs, .. } = self {
-                    repo::reminders::restore_missing_logs(&tx, removed_logs)?;
-                }
+                repo::reminders::restore_missing_logs(&tx, removed_logs)?;
                 if let Some(fc) = focus {
                     repo::settings::set_focus_card_id(&tx, fc.before)?;
                 }
@@ -563,10 +584,76 @@ mod tests {
             [rem_id],
         )
         .unwrap();
-        let acknowledged = logs(&conn);
+        let mut expected = original;
+        expected[1].1 = "done".into(); // 17 日は新しい確認を優先し、18 日の再通知待ちは戻す。
         back.command.undo(&mut conn).unwrap();
         edit.command.undo(&mut conn).unwrap();
-        assert_eq!(logs(&conn), acknowledged);
+        assert_eq!(logs(&conn), expected);
+    }
+
+    fn check_active_logs_undo_redo(
+        change: fn(&mut Connection, &dyn Clock, i64) -> CoreResult<ActionResult<Card>>,
+    ) {
+        let (mut conn, clock) = setup();
+        let mut input = CreateCardInput::new(Place::Tasks, "出かける");
+        input.date = Some("2026-11-19".into());
+        input.start_time = Some("09:00".into());
+        let id = service::create_card(&mut conn, &clock, input)
+            .unwrap()
+            .value
+            .id;
+        conn.execute(
+            "INSERT INTO reminders (id, card_id, kind, minutes_before, created_at, updated_at)
+             VALUES (1, ?1, 'before_start', 15, 1, 1),
+                    (2, ?1, 'before_start', 10, 1, 1),
+                    (3, ?1, 'before_start',  0, 1, 1)",
+            [id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reminder_log (reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at)
+             VALUES (1, '2026-11-19', '2026-11-19 08:45', 'done', NULL, 2),
+                    (2, '2026-11-19', '2026-11-19 08:50', 'again', '2026-11-19 09:08', 3),
+                    (3, '2026-11-19', '2026-11-19 09:00', 'showing', NULL, 4)",
+            [],
+        ).unwrap();
+        // 行 ID は再利用されるため、知らせと回をキーにして全項目を比較する。
+        type Log = (i64, String, String, String, Option<String>, i64);
+        let logs = |conn: &Connection| {
+            conn.prepare(
+                "SELECT reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at
+                 FROM reminder_log ORDER BY reminder_id",
+            )
+            .unwrap()
+            .query_map([], |row| Log::try_from(row))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+        };
+        let original = logs(&conn);
+        let command = change(&mut conn, &clock, id).unwrap().command;
+        assert_eq!(logs(&conn), original[..1]);
+        command.undo(&mut conn).unwrap();
+        assert_eq!(logs(&conn), original);
+        command.redo(&mut conn).unwrap();
+        assert_eq!(logs(&conn), original[..1]);
+    }
+
+    #[test]
+    fn set_done_undo_restores_active_reminder_logs() {
+        check_active_logs_undo_redo(|conn, clock, id| {
+            service::set_card_done(conn, clock, id, true)
+        });
+    }
+
+    #[test]
+    fn trash_undo_restores_active_reminder_logs() {
+        check_active_logs_undo_redo(service::trash_card);
+    }
+
+    #[test]
+    fn archive_undo_restores_active_reminder_logs() {
+        check_active_logs_undo_redo(service::archive_card);
     }
 
     #[test]

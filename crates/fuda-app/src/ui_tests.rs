@@ -26,7 +26,9 @@ use crate::bridge::{
 };
 use crate::history::History;
 use crate::resume;
-use crate::ui::{AppWindow, Bridge, CardColorKind, FontSizeKind, Theme, ThemeKind, ViewKind};
+use crate::ui::{
+    AppWindow, Bridge, CardColorKind, FontSizeKind, StatusKind, Theme, ThemeKind, ViewKind,
+};
 
 /// テスト用バックエンドをスレッドごとに 1 回だけ初期化する（Phase 0-15 確定規約）
 fn ensure_testing_backend_initialized() {
@@ -794,6 +796,54 @@ fn open_card_clears_the_previous_card_for_missing_and_inactive_ids() {
 }
 
 #[test]
+fn sidebar_keeps_keyboard_focus_when_the_detail_panel_closes() {
+    ensure_testing_backend_initialized();
+    for width in [960, 1280] {
+        let app = AppWindow::new().unwrap();
+        let rt = setup_test_runtime(&app);
+        bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+        bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+        app.window().set_size(PhysicalSize::new(width, 640));
+        let bridge = app.global::<Bridge>();
+        bridge.invoke_open_card(rt.create_card("買い物"));
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        assert!(app.get_is_detail_open());
+        // 「やること」にフォーカスしたまま、1 列では画面切替、2 列では Esc で閉じる。
+        dispatch_key_tap(app.window(), Key::Tab);
+        dispatch_key_tap(app.window(), Key::Tab);
+        if width == 960 {
+            dispatch_key_tap(app.window(), Key::Return);
+            assert_eq!(bridge.get_current_view(), ViewKind::Tasks);
+        } else {
+            dispatch_key_tap(app.window(), Key::Escape);
+        }
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        assert!(!app.get_is_detail_open());
+        // 先頭へ戻らず、次の Tab で「予定」に進む。
+        dispatch_key_tap(app.window(), Key::Tab);
+        dispatch_key_tap(app.window(), Key::Return);
+        assert_eq!(bridge.get_current_view(), ViewKind::Events, "幅 {width}");
+    }
+}
+
+#[test]
+fn view_shortcut_keeps_the_focused_sidebar_item() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    let bridge = app.global::<Bridge>();
+    find_single_by_role_and_label(&app, AccessibleRole::Tab, "設定")
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(bridge.get_current_view(), ViewKind::Settings);
+    dispatch_modified_key(app.window(), Key::Control, "2");
+    assert_eq!(bridge.get_current_view(), ViewKind::Tasks);
+    dispatch_key_tap(app.window(), Key::Return);
+    assert_eq!(bridge.get_current_view(), ViewKind::Settings);
+}
+
+#[test]
 fn shortcuts_survive_clicks_that_remove_the_focused_button() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().unwrap();
@@ -1323,6 +1373,125 @@ fn settings_appearance_stays_accessible_and_in_bounds_at_min_size_and_max_font()
 }
 
 #[test]
+fn starting_a_text_edit_removes_the_previous_operations_undo_button() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    let id = i64::from(rt.create_card("買い物"));
+    let moved = service::move_card(
+        &mut rt.conn.borrow_mut(),
+        rt.clock.as_ref(),
+        id,
+        service::MoveTarget::Tasks,
+    )
+    .unwrap();
+    record_command(&app, &rt.history, moved.command, None);
+    let bridge = app.global::<Bridge>();
+    assert_eq!(bridge.get_status_message(), "カードを移しました");
+    find_single_by_role_and_label(&app, AccessibleRole::Button, "元に戻す");
+
+    assert!(rt.autosave.schedule_card_text_edit(id, "牛乳を買う", ""));
+    assert!(rt.autosave.has_pending());
+    assert!(bridge.get_status_message().is_empty());
+    assert!(!bridge.get_status_can_undo());
+    assert!(
+        ElementQuery::from_root(&app)
+            .match_accessible_role(AccessibleRole::Button)
+            .match_accessible_label("元に戻す")
+            .find_first()
+            .is_none()
+    );
+    assert_eq!(rt.history.borrow().undo_len(), 1);
+    assert!(rt.autosave.finish_editing_session());
+    assert_eq!(rt.history.borrow().undo_len(), 2);
+}
+
+#[test]
+fn autosave_updates_only_the_open_cards_heading_after_success() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    let bridge = app.global::<Bridge>();
+    let id = rt.create_card("買い物");
+    let other = rt.create_card("別のカード");
+    bridge.invoke_open_card(id);
+    assert!(
+        rt.autosave
+            .schedule_card_text_edit(id.into(), "牛乳を買う", "")
+    );
+    assert_eq!(bridge.get_opened_card_title(), "買い物");
+    i_slint_backend_testing::mock_elapsed_time(crate::autosave::AUTOSAVE_DELAY);
+    assert_eq!(bridge.get_opened_card_title(), "牛乳を買う");
+    assert!(
+        rt.autosave
+            .schedule_card_text_edit(other.into(), "別の編集", "")
+    );
+    assert!(rt.autosave.flush_pending());
+    assert_eq!(bridge.get_opened_card_title(), "牛乳を買う");
+}
+
+#[test]
+fn open_error_clears_on_retry_navigation_or_successful_autosave() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    let bridge = app.global::<Bridge>();
+    let id = rt.create_card("買い物");
+    let fail_open = || {
+        // テーブルのない接続で読み取りエラーを起こし、元のメモリ DB に戻す。
+        let original = rt.conn.replace(Connection::open_in_memory().unwrap());
+        bridge.invoke_open_card(id);
+        rt.conn.replace(original);
+        assert_eq!(bridge.get_status_kind(), StatusKind::OpenError);
+        assert_eq!(bridge.get_save_status_text(), "保存済み");
+    };
+    fail_open();
+    bridge.invoke_open_card(id);
+    assert_eq!(bridge.get_opened_card_id(), id);
+    assert!(bridge.get_status_message().is_empty());
+
+    fail_open();
+    bridge.invoke_select_view(ViewKind::Tasks);
+    assert!(bridge.get_status_message().is_empty());
+
+    fail_open();
+    assert!(rt.autosave.schedule_card_text_edit(id.into(), "編集", ""));
+    assert_eq!(bridge.get_status_kind(), StatusKind::OpenError);
+    assert!(rt.autosave.flush_pending());
+    assert!(bridge.get_status_message().is_empty());
+}
+
+#[test]
+fn save_errors_override_a_saved_draft_indicator_until_recovery() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    let bridge = app.global::<Bridge>();
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+    bridge.invoke_select_view(ViewKind::Tasks);
+    assert_eq!(bridge.get_status_kind(), StatusKind::SaveError);
+    assert_eq!(bridge.get_draft_save_status(), "保存済み");
+    assert_eq!(bridge.get_save_status_text(), "未保存");
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", false)
+        .unwrap();
+    bridge.invoke_select_view(ViewKind::Tasks);
+    assert!(bridge.get_status_message().is_empty());
+    assert_eq!(bridge.get_save_status_text(), "保存済み");
+
+    bridge.set_status_kind(StatusKind::CloseWarning);
+    assert_eq!(bridge.get_save_status_text(), "未保存");
+}
+
+#[test]
 fn failed_autosave_blocks_switch_history_and_close_until_draft_is_saved() {
     use slint::platform::WindowEventDispatchResult;
     ensure_testing_backend_initialized();
@@ -1507,6 +1676,16 @@ fn save_indicator_recovers_across_operations_without_hiding_a_failed_draft() {
     assert_eq!(b.get_save_status_text(), "未保存");
     assert!(rt.autosave.finish_editing_session());
     assert_eq!(b.get_save_status_text(), "保存済み");
+}
+
+#[test]
+fn windows_refreshes_system_motion_only_after_gaining_focus() {
+    use crate::bridge::should_refresh_system_motion;
+    use slint::winit_030::winit::event::WindowEvent;
+
+    assert!(should_refresh_system_motion(&WindowEvent::Focused(true)));
+    assert!(!should_refresh_system_motion(&WindowEvent::Focused(false)));
+    assert!(!should_refresh_system_motion(&WindowEvent::RedrawRequested));
 }
 
 #[test]

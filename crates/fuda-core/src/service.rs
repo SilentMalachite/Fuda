@@ -271,13 +271,16 @@ pub fn create_card(
     })
 }
 
-fn ensure_not_deleted(card: &Card) -> CoreResult<()> {
-    if card.is_deleted() {
-        return Err(CoreError::InvariantViolation(
-            "ゴミ箱にあるカードは変更できません".to_owned(),
-        ));
+fn ensure_active(card: &Card) -> CoreResult<()> {
+    if card.is_active() {
+        return Ok(());
     }
-    Ok(())
+    let reason = if card.is_deleted() {
+        "ゴミ箱にあるカードは変更できません"
+    } else {
+        "しまったカードは変更できません"
+    };
+    Err(CoreError::InvariantViolation(reason.to_owned()))
 }
 
 /// カードのタイトルと本文を更新する（SPEC §8.5 #14）。
@@ -295,7 +298,7 @@ pub fn update_card_text(
         entity: "カード",
         id: card_id,
     })?;
-    ensure_not_deleted(&card)?;
+    ensure_active(&card)?;
 
     let before = CardTextState {
         title: card.title.clone(),
@@ -343,7 +346,7 @@ pub fn set_card_done(
     let tx = conn.transaction()?;
 
     let before = CardSnapshot::capture(&tx, card_id)?;
-    ensure_not_deleted(&before.card)?;
+    ensure_active(&before.card)?;
     let mut card = before.card.clone();
 
     if !card.place.supports_done() {
@@ -404,11 +407,14 @@ pub fn set_card_done(
     card.updated_at = now_ms;
     repo::cards::update_card(&tx, &card)?;
 
-    let mut focus = None;
-    if card.is_done() {
-        repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
-        focus = clear_focus_if_matches(&tx, card.id)?;
-    }
+    let (removed_logs, focus) = if card.is_done() {
+        (
+            repo::reminders::take_active_logs_by_card(&tx, card.id)?,
+            clear_focus_if_matches(&tx, card.id)?,
+        )
+    } else {
+        (Vec::new(), None)
+    };
 
     let after = CardSnapshot::capture(&tx, card.id)?;
     tx.commit()?;
@@ -418,6 +424,7 @@ pub fn set_card_done(
             before,
             after,
             focus,
+            removed_logs,
         },
     })
 }
@@ -433,7 +440,7 @@ pub fn move_card(
     let tx = conn.transaction()?;
 
     let before = CardSnapshot::capture(&tx, card_id)?;
-    ensure_not_deleted(&before.card)?;
+    ensure_active(&before.card)?;
     let mut card = before.card.clone();
 
     let prev_place = card.place;
@@ -585,14 +592,19 @@ pub fn trash_card(
     let tx = conn.transaction()?;
 
     let before = CardSnapshot::capture(&tx, card_id)?;
+    if before.card.is_deleted() {
+        return Err(CoreError::InvariantViolation(
+            "このカードはすでにゴミ箱に入っています".to_owned(),
+        ));
+    }
     let mut card = before.card.clone();
 
     card.archived_at = None;
-    card.deleted_at = Some(card.deleted_at.unwrap_or(now_ms));
+    card.deleted_at = Some(now_ms);
     card.updated_at = now_ms;
 
     repo::cards::update_card(&tx, &card)?;
-    repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
+    let removed_logs = repo::reminders::take_active_logs_by_card(&tx, card.id)?;
     let focus = clear_focus_if_matches(&tx, card.id)?;
     let after = CardSnapshot::capture(&tx, card.id)?;
 
@@ -603,6 +615,7 @@ pub fn trash_card(
             before,
             after,
             focus,
+            removed_logs,
         },
     })
 }
@@ -648,19 +661,14 @@ pub fn archive_card(
     let tx = conn.transaction()?;
 
     let before = CardSnapshot::capture(&tx, card_id)?;
+    ensure_active(&before.card)?;
     let mut card = before.card.clone();
 
-    if card.is_deleted() {
-        return Err(CoreError::InvariantViolation(
-            "ゴミ箱にあるカードはしまえません".to_owned(),
-        ));
-    }
-
-    card.archived_at = Some(card.archived_at.unwrap_or(now_ms));
+    card.archived_at = Some(now_ms);
     card.updated_at = now_ms;
 
     repo::cards::update_card(&tx, &card)?;
-    repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
+    let removed_logs = repo::reminders::take_active_logs_by_card(&tx, card.id)?;
     let focus = clear_focus_if_matches(&tx, card.id)?;
     let after = CardSnapshot::capture(&tx, card.id)?;
 
@@ -671,6 +679,7 @@ pub fn archive_card(
             before,
             after,
             focus,
+            removed_logs,
         },
     })
 }
@@ -1312,20 +1321,39 @@ mod tests {
     }
 
     #[test]
-    fn trashed_card_rejects_text_completion_and_move_changes() {
-        let (mut conn, clock) = setup();
+    fn inactive_cards_reject_text_completion_and_move_changes() {
+        for put_away in [trash_card, archive_card] {
+            let (mut conn, clock) = setup();
+            let input = CreateCardInput::new(Place::Tasks, "元のカード");
+            let id = create_card(&mut conn, &clock, input).unwrap().value.id;
+            let inactive = put_away(&mut conn, &clock, id).unwrap().value;
+
+            for result in [
+                update_card_text(&mut conn, &clock, id, "変更".into(), "本文".into()),
+                set_card_done(&mut conn, &clock, id, true),
+                move_card(&mut conn, &clock, id, MoveTarget::Notes),
+            ] {
+                assert!(matches!(result, Err(CoreError::InvariantViolation(_))));
+            }
+            assert_eq!(repo::cards::get_card(&conn, id).unwrap(), Some(inactive));
+        }
+    }
+
+    #[test]
+    fn repeated_archive_and_trash_are_rejected_without_changing_the_card() {
+        let (mut conn, mut clock) = setup();
         let input = CreateCardInput::new(Place::Tasks, "元のカード");
         let id = create_card(&mut conn, &clock, input).unwrap().value.id;
-        let trashed = trash_card(&mut conn, &clock, id).unwrap().value;
-
-        for result in [
-            update_card_text(&mut conn, &clock, id, "変更".into(), "本文".into()),
-            set_card_done(&mut conn, &clock, id, true),
-            move_card(&mut conn, &clock, id, MoveTarget::Notes),
-        ] {
-            assert!(matches!(result, Err(CoreError::InvariantViolation(_))));
+        // しまったカードをゴミ箱へ移す操作は有効（§8.5 #10）。
+        for put_away in [archive_card, trash_card] {
+            let inactive = put_away(&mut conn, &clock, id).unwrap().value;
+            clock.advance_minutes(1);
+            assert!(matches!(
+                put_away(&mut conn, &clock, id),
+                Err(CoreError::InvariantViolation(_))
+            ));
+            assert_eq!(repo::cards::get_card(&conn, id).unwrap(), Some(inactive));
         }
-        assert_eq!(repo::cards::get_card(&conn, id).unwrap(), Some(trashed));
     }
 
     #[test]
