@@ -20,3 +20,7 @@ pub use model::{
     Board, Card, CardColor, Column, Place, Recurrence, RecurrenceFreq, RecurrenceSkip, Reminder,
     ReminderKind, ReminderLog, ReminderState, Step, Weekday,
 };
+pub use repo::settings::{
+    AppSettings, CloseBehavior, FontSize, NoticeCorner, ResumeView, ScheduleView, ThemeKind,
+    WeekStart, WindowBounds,
+};

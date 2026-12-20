@@ -3,7 +3,7 @@
 //! 1 つのユーザー操作 = 1 つのトランザクション = 1 つの [`Command`]。
 //! `undo`・`redo` はどちらも 1 トランザクションで DB を変更前／変更後の状態へ復元する。
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{Card, Recurrence, RecurrenceSkip, Reminder, Step};
@@ -186,7 +186,7 @@ impl Command {
             | Self::ArchiveCard { before, focus, .. } => {
                 restore_card_snapshot(&tx, before)?;
                 if let Some(fc) = focus {
-                    apply_focus_card_id(&tx, fc.before)?;
+                    repo::settings::set_focus_card_id(&tx, fc.before)?;
                 }
             }
             Self::RestoreCardFromTrash { before, .. } | Self::UnarchiveCard { before, .. } => {
@@ -216,7 +216,7 @@ impl Command {
             | Self::ArchiveCard { after, focus, .. } => {
                 restore_card_snapshot(&tx, after)?;
                 if let Some(fc) = focus {
-                    apply_focus_card_id(&tx, fc.after)?;
+                    repo::settings::set_focus_card_id(&tx, fc.after)?;
                 }
             }
             Self::RestoreCardFromTrash { after, .. } | Self::UnarchiveCard { after, .. } => {
@@ -229,43 +229,6 @@ impl Command {
         tx.commit()?;
         Ok(())
     }
-}
-
-/// 現在の `settings['focus.card_id']` を読み取る内部ヘルパー。
-pub(crate) fn read_focus_card_id(conn: &Connection) -> CoreResult<Option<i64>> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = 'focus.card_id'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match raw {
-        Some(v) => {
-            let parsed = v.parse::<i64>().map_err(|_| CoreError::InvalidValue {
-                field: "focus.card_id",
-                reason: format!("focus.card_id が数値ではありません: {v}"),
-            })?;
-            Ok(Some(parsed))
-        }
-        None => Ok(None),
-    }
-}
-
-fn apply_focus_card_id(tx: &Transaction<'_>, card_id: Option<i64>) -> CoreResult<()> {
-    match card_id {
-        Some(id) => {
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES ('focus.card_id', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [id.to_string()],
-            )?;
-        }
-        None => {
-            tx.execute("DELETE FROM settings WHERE key = 'focus.card_id'", [])?;
-        }
-    }
-    Ok(())
 }
 
 fn apply_card_text_state(
@@ -499,13 +462,16 @@ mod tests {
 
         let moved_focus =
             service::move_card(&mut conn, &clock, task.id, MoveTarget::Notes).unwrap();
-        assert_eq!(read_focus_card_id(&conn).unwrap(), None);
+        assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
 
         moved_focus.command.undo(&mut conn).unwrap();
-        assert_eq!(read_focus_card_id(&conn).unwrap(), Some(task.id));
+        assert_eq!(
+            repo::settings::get_focus_card_id(&conn).unwrap(),
+            Some(task.id)
+        );
 
         moved_focus.command.redo(&mut conn).unwrap();
-        assert_eq!(read_focus_card_id(&conn).unwrap(), None);
+        assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
     }
 
     #[test]
@@ -547,14 +513,17 @@ mod tests {
         let done_res = service::set_card_done(&mut conn, &clock, card.id, true).unwrap();
         assert_eq!(done_res.value.column_id, Some(done_col));
         assert!(done_res.value.is_done());
-        assert_eq!(read_focus_card_id(&conn).unwrap(), None);
+        assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
 
         // Undo で元の列・未完了・focus.card_id が復元され、done 済みの reminder_log も残る
         done_res.command.undo(&mut conn).unwrap();
         let undone = repo::cards::get_card(&conn, card.id).unwrap().unwrap();
         assert_eq!(undone.column_id, Some(todo_col));
         assert!(!undone.is_done());
-        assert_eq!(read_focus_card_id(&conn).unwrap(), Some(card.id));
+        assert_eq!(
+            repo::settings::get_focus_card_id(&conn).unwrap(),
+            Some(card.id)
+        );
         let done_log_count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM reminder_log WHERE reminder_id = ?1 AND state = 'done'",
@@ -568,7 +537,7 @@ mod tests {
         let redone = repo::cards::get_card(&conn, card.id).unwrap().unwrap();
         assert_eq!(redone.column_id, Some(done_col));
         assert!(redone.is_done());
-        assert_eq!(read_focus_card_id(&conn).unwrap(), None);
+        assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
     }
 
     #[test]
@@ -591,7 +560,7 @@ mod tests {
         clock.advance_minutes(1);
         let archived = service::archive_card(&mut conn, &clock, card.id).unwrap();
         assert!(archived.value.is_archived());
-        assert_eq!(read_focus_card_id(&conn).unwrap(), None);
+        assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
 
         archived.command.undo(&mut conn).unwrap();
         assert!(
@@ -600,7 +569,10 @@ mod tests {
                 .unwrap()
                 .is_active()
         );
-        assert_eq!(read_focus_card_id(&conn).unwrap(), Some(card.id));
+        assert_eq!(
+            repo::settings::get_focus_card_id(&conn).unwrap(),
+            Some(card.id)
+        );
 
         archived.command.redo(&mut conn).unwrap();
         assert!(

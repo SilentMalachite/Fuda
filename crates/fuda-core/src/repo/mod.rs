@@ -6,4 +6,5 @@ pub mod boards;
 pub mod cards;
 pub mod recurrences;
 pub mod reminders;
+pub mod settings;
 pub mod steps;

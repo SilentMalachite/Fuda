@@ -7,19 +7,23 @@
 
 ## いまの状態（1行）
 
-Phase 1-5（`command.rs`: 全基本操作の `Command`・`undo`/`redo`・スナップショット復元・テスト）完了。次は Phase 1-6（`repo/settings.rs`: `settings` の読み書き［SPEC §8.4］）へ進む。
+Phase 1-6（`repo/settings.rs`: SPEC §8.4 全 20 キーの読み書きと既定値）完了。Phase 1 の `fuda-core` 土台（1-1〜1-6）がすべて揃い、次は Phase 1-7（`fuda-app` 作成・`build.rs`・`ui/app.slint`・`ui/theme.slint`・`ui/bridge.slint`）へ進む（着手前に下記 `directories` クレートの `MPL-2.0` 依存可否／自前パス解決方針を確認する）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-6（`crates/fuda-core/src/repo/settings.rs` に SPEC §8.4 の `settings` キー定義と型安全な読み書き・既定値・テストを実装し、`command.rs`/`service.rs` の `focus.card_id` 読み書きも共通化する）を実施する。
+ROADMAP Phase 1-7（`crates/fuda-app` を作成し、`build.rs`、`ui/app.slint`、`ui/theme.slint`［3 つの配色・4 つの文字の大きさ］、`ui/bridge.slint` を実装する。着手前にデータ保存先解決の `directories` 採否［`MPL-2.0` 回避］を確認する）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-core/src/command.rs` に `ActionResult<T>`, `CardSnapshot`, `CardTextState`, `FocusChange`, `CardPositionEntry`, `Command`（`undo` / `redo` / `try_merge_text_edit` / `label_ja`）を実装し、`service.rs` の全変更操作から `ActionResult<T>` を返す構成へ統一した。
-- `crates/fuda-core/src/repo/`（`cards.rs` / `steps.rs` / `recurrences.rs` / `reminders.rs`）に元 ID 保持の再挿入・スナップショット復元ヘルパーを追加した（`reminders` が無変化のときは書き換えず既存 `reminder_log` の CASCADE 削除を回避）。
-- `command.rs` に全操作の Undo / Redo（移動時の繰り返し・休み・知らせ復元、`focus.card_id` 復元、連続テキスト編集の結合、3 枚仕分けの連続 Undo 等）の単体テスト 7 件を追加し、`cargo fmt`・`cargo clippy -- -D warnings`・`cargo test --workspace` 全通過を確認して `docs/ROADMAP.md` の `1-5` を完了にした。
+- `crates/fuda-core/src/repo/settings.rs` に SPEC §8.4 の全 20 キー定数・型安全な列挙型（`FontSize`, `ThemeKind`, `WeekStart`, `NoticeCorner`, `CloseBehavior`, `ResumeView`, `ScheduleView`）・`WindowBounds`・`AppSettings`（SPEC §5.12 の既定値）・個別／一括読み書き・バリデーション・単体テスト 3 件を実装した。
+- `crates/fuda-core/Cargo.toml` で `serde_json`（既存 `Cargo.lock` と同一、`MIT OR Apache-2.0`）を `[dependencies]` へ移動し、`command.rs` / `service.rs` の `focus.card_id` 読み書きを `repo::settings` へ共通化した。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全通過を確認し、`docs/ROADMAP.md` の `1-6` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-6（`repo/settings.rs` の設計）:
+  - SPEC §8.4 の全 20 キーを `repo::settings` の定数・型付き getter/setter・`load_all() -> CoreResult<AppSettings>` として実装し、未設定キーは SPEC §5.12 の既定値（標準 16px、やさしい、動きを減らす ON、月曜始まり、右上、OS 通知 ON、朝 08:00、夜 20:00、うしろで動き続ける、ログイン起動 OFF、初回画面 `inbox`、週間表示 `week`）を返す設計とした。
+  - `serde_json` 1.0.154（`MIT OR Apache-2.0`、既存 `Cargo.lock` と同一）を `fuda-core` の `[dev-dependencies]` から `[dependencies]` へ昇格させ、`resume.window`（`{"w":1280,"h":800}`）の読み書きに使用した（新規推移的依存ゼロ）。
 
 - 2026-12-20 Phase 1-5（`command.rs` と Undo / Redo 復元設計）:
   - `service.rs` のすべての変更関数は `CoreResult<ActionResult<T>>`（`value` と `command` の組）を 1 トランザクションで返す設計に統一した（SPEC §9.2）。

@@ -66,7 +66,7 @@
 - [x] 1-3 `dates.rs`: `Clock` トレイト。「今日」「明日」「11月25日（水）」の表示の言葉（§6.6）。（`chrono` 0.4.45 を `fuda-core` へ追加し、`Clock` / `SystemClock` / `FixedClock` / `OffsetClock`、厳密 ISO 日付・時刻パース、`format_date_relative` / `format_date_absolute` / `format_day_in_month` / `format_date_range` / `format_when_text` / `next_monday` / `week_start_date` と単体テスト 5 件を実装済み）
 - [x] 1-4 `repo/` と `service.rs` の最初のもの: カードを作る、文字を変える、場所を移す、ゴミ箱へ入れる／戻す、並べ替え。§8.5 の 1〜4、8〜10 のテスト。（`repo/{boards,cards,steps,recurrences,reminders}.rs` と `service.rs` の基本操作群［`create_card`, `update_card_text`, `set_card_done`, `move_card`, `trash_card`, `restore_card_from_trash`, `archive_card`, `unarchive_card`, `reorder_cards`］および SPEC §8.5 不変条件 1〜4・7・8〜11・13・14 を検証する単体テスト 7 件を実装済み）
 - [x] 1-5 `command.rs`: 上の操作の Command と、その逆の操作。テスト。（`command.rs` に `ActionResult<T>`, `CardSnapshot`, `CardTextState`, `FocusChange`, `CardPositionEntry`, `Command`［`undo` / `redo` / `try_merge_text_edit` / `label_ja`］を実装し、`service.rs` の全変更関数を `ActionResult<T>` 返却へ統一、`repo/` のスナップショット復元ヘルパーと Undo/Redo 単体テスト 7 件を追加済み）
-- [ ] 1-6 `repo/settings.rs`: settings の読み書き（§8.4）。
+- [x] 1-6 `repo/settings.rs`: settings の読み書き（§8.4）。（SPEC §8.4 の全 20 キー定数・型安全な設定 enum／`WindowBounds`／`AppSettings`・SPEC §5.12 準拠の既定値・個別および一括読み書き・バリデーション・単体テスト 3 件を実装し、`command.rs`/`service.rs` の `focus.card_id` 読み書きも `repo::settings` へ共通化済み）
 
 ### app
 - [ ] 1-7 `fuda-app` を作る。`build.rs`、`ui/app.slint`、`ui/theme.slint`（3つの配色、4つの文字の大きさ）、`ui/bridge.slint`。

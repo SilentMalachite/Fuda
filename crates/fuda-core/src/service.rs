@@ -9,7 +9,6 @@ use rusqlite::{Connection, Transaction};
 
 use crate::command::{
     ActionResult, CardPositionEntry, CardSnapshot, CardTextState, Command, FocusChange,
-    read_focus_card_id,
 };
 use crate::dates::{Clock, parse_date_iso, parse_time_hhmm};
 use crate::error::{CoreError, CoreResult};
@@ -113,8 +112,8 @@ pub(crate) fn build_search_text(
 
 /// `focus.card_id` が指定カードを指している場合に解除し、変化があれば [`FocusChange`] を返す（SPEC §8.5 #13）。
 fn clear_focus_if_matches(tx: &Transaction<'_>, card_id: i64) -> CoreResult<Option<FocusChange>> {
-    if read_focus_card_id(tx)? == Some(card_id) {
-        tx.execute("DELETE FROM settings WHERE key = 'focus.card_id'", [])?;
+    if repo::settings::get_focus_card_id(tx)? == Some(card_id) {
+        repo::settings::set_focus_card_id(tx, None)?;
         return Ok(Some(FocusChange {
             before: Some(card_id),
             after: None,
