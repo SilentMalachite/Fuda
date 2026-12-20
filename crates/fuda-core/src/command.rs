@@ -227,7 +227,7 @@ impl Command {
                     ..
                 } = self
                 {
-                    repo::reminders::take_logs_for_move(&tx, after.card.id, Some(today))?;
+                    repo::reminders::take_logs_for_move(&tx, &after.card, Some(today))?;
                 }
                 if let Some(fc) = focus {
                     repo::settings::set_focus_card_id(&tx, fc.after)?;

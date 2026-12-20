@@ -38,6 +38,9 @@ export struct CardRow {
     highlighted: bool,
 }
 
+// 保存の再試行・終了時の判断には、画面に出す文言を使わない。
+export enum StatusKind { message, appearance-error, save-error, close-warning, open-error }
+
 export global Bridge {
     // OS 判定（SPEC §6.1: macOS は ⌘、Windows / Linux は Ctrl をショートカットに使う）
     in property <bool> is-macos: false;
@@ -54,10 +57,19 @@ export global Bridge {
     in property <string> next-reminder-text: "";
 
     // 状態バー（SPEC §6.5）
-    in property <string> status-message: "";
+    in property <StatusKind> status-kind: StatusKind.message;
+    in property <string> operation-message: "";
+    out property <string> status-message:
+        status-kind == StatusKind.appearance-error ? @tr("設定を保存できませんでした。もう一度ためしてください。") :
+        status-kind == StatusKind.save-error ? @tr("保存できませんでした。もう一度ためしてください。") :
+        status-kind == StatusKind.close-warning ? @tr("保存できません。もう一度 fuda を閉じると未保存の入力は消えます。") :
+        status-kind == StatusKind.open-error ? @tr("カードを開けませんでした。もう一度ためしてください。") :
+        operation-message;
+    // 表示中のメッセージに対応する操作を戻せるときだけ true。
     in property <bool> status-can-undo: false;
     in property <bool> status-can-redo: false;
-    in property <string> save-status-text: @tr("保存済み");
+    in property <string> draft-save-status: @tr("保存済み");
+    out property <string> save-status-text: status-kind == StatusKind.appearance-error ? @tr("未保存") : draft-save-status;
 
     // 画面遷移・カード操作コールバック
     callback select-view(ViewKind);

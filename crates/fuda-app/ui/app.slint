@@ -1,13 +1,13 @@
 // fuda メインウィンドウ（SPEC §5.1, §7.1, §7.4）
 // フォントは GPL-3.0-only と SIL OFL 1.1 の分離のため Rust 側で起動時に外部ファイルから読み込む
 import { Theme, ThemeKind, FontSizeKind, CardColorKind } from "theme.slint";
-import { Bridge, PlaceKind, ViewKind, CardRow } from "bridge.slint";
+import { Bridge, PlaceKind, ViewKind, CardRow, StatusKind } from "bridge.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { DetailPanel } from "components/detail_panel.slint";
 import { StatusBar } from "components/status_bar.slint";
 import { SettingsView } from "views/settings_view.slint";
 
-export { Theme, ThemeKind, FontSizeKind, CardColorKind, Bridge, PlaceKind, ViewKind, CardRow }
+export { Theme, ThemeKind, FontSizeKind, CardColorKind, Bridge, PlaceKind, ViewKind, CardRow, StatusKind }
 
 export component AppWindow inherits Window {
     title: @tr("fuda");
@@ -25,6 +25,18 @@ export component AppWindow inherits Window {
 
     init => {
         root-focus.focus();
+    }
+
+    // カードを閉じる前に、破棄されない要素へキーの受け取り先を戻す。
+    public function restore-focus() {
+        root-focus.focus();
+    }
+
+    // 自動保存などによるメッセージの更新で、入力欄からフォーカスを奪わない。
+    public function prepare-status-change(show-undo: bool, show-dismiss: bool) {
+        if ((!show-undo && status.undo-focused) || (!show-dismiss && status.dismiss-focused)) {
+            root-focus.focus();
+        }
     }
 
     // 画面切替でフォーカス中の設定項目が消える前に、キーの受け取り先を戻す。
@@ -166,7 +178,7 @@ export component AppWindow inherits Window {
             }
 
             // 下: 状態バー（常時表示）
-            StatusBar { }
+            status := StatusBar { }
         }
     }
 }

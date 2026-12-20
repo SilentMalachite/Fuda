@@ -13,8 +13,10 @@ use fuda_core::{AppSettings, Connection, WindowBounds};
 use slint::{CloseRequestResponse, ComponentHandle, LogicalSize};
 
 use crate::autosave::AutosaveController;
-use crate::bridge::{apply_appearance, apply_current_view, from_ui_view_kind, to_ui_view_kind};
-use crate::ui::{AppWindow, Bridge, ViewKind};
+use crate::bridge::{
+    apply_appearance, apply_current_view, apply_opened_card, from_ui_view_kind, to_ui_view_kind,
+};
+use crate::ui::{AppWindow, ViewKind};
 
 /// ウィンドウ最小幅（論理px、SPEC §5.1）
 pub const MIN_WINDOW_WIDTH: u32 = 960;
@@ -137,13 +139,10 @@ pub fn apply_window_bounds(app: &AppWindow, bounds: Option<WindowBounds>) {
 
 /// DB から設定を読み込み、見た目・ウィンドウ寸法・前回の画面・前回開いていたカードを復元する
 pub fn restore_on_startup(app: &AppWindow, conn: &Connection) -> anyhow::Result<AppSettings> {
-    let loaded = match settings::load_all(conn) {
-        Ok(s) => s,
-        Err(err) => {
-            eprintln!("警告: 設定の読み込みに失敗したため既定値で起動します: {err}");
-            AppSettings::default()
-        }
-    };
+    let (loaded, errors) = settings::load_for_startup(conn);
+    for err in errors {
+        eprintln!("警告: 読み込めない設定に既定値を使います: {err}");
+    }
 
     apply_appearance(app, &loaded);
     apply_window_bounds(app, loaded.resume_window);
@@ -159,29 +158,18 @@ fn restore_opened_card(
     conn: &Connection,
     saved_card_id: Option<i64>,
 ) -> anyhow::Result<()> {
-    let bridge = app.global::<Bridge>();
     let Some(card_id) = saved_card_id else {
-        bridge.set_opened_card_id(-1);
-        bridge.set_opened_card_title("".into());
+        apply_opened_card(app, None);
         return Ok(());
     };
 
     let card = cards::get_card(conn, card_id)
         .with_context(|| format!("前回開いていたカード({card_id})の取得に失敗"))?;
-    match card {
-        Some(c) if c.is_active() => {
-            if let Ok(ui_id) = i32::try_from(c.id) {
-                bridge.set_opened_card_id(ui_id);
-                bridge.set_opened_card_title(c.title.into());
-                return Ok(());
-            }
-        }
-        _ => {}
+    if apply_opened_card(app, card).is_some() {
+        return Ok(());
     }
 
     // 削除済み・存在しない等の古い参照は安全に閉じた状態へ戻し、DB の古いキーも片付ける
-    bridge.set_opened_card_id(-1);
-    bridge.set_opened_card_title("".into());
     if let Err(err) = settings::set_resume_card_id(conn, None) {
         eprintln!("警告: 無効な resume.card_id の片付けに失敗しました: {err}");
     }
@@ -224,12 +212,13 @@ pub fn bind_window_close_save(
 ) {
     let weak = app.as_weak();
     app.window().on_close_requested(move || {
-        if !autosave.finish_editing_session() {
+        let Some(window) = weak.upgrade() else {
+            return CloseRequestResponse::HideWindow;
+        };
+        if !autosave.finish_for_close(&window) {
             return CloseRequestResponse::KeepWindowShown;
         }
-        if let Some(window) = weak.upgrade()
-            && let Err(err) = save_current_window_bounds(&window, &conn.borrow())
-        {
+        if let Err(err) = save_current_window_bounds(&window, &conn.borrow()) {
             eprintln!("警告: 終了時のウィンドウ寸法の保存に失敗しました: {err}");
         }
         CloseRequestResponse::HideWindow
@@ -240,6 +229,7 @@ pub fn bind_window_close_save(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::ui::Bridge;
     use fuda_core::{Clock, FixedClock, Place, ResumeView, db, service};
     use std::cell::Cell;
     use std::time::{SystemTime, UNIX_EPOCH};

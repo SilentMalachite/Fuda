@@ -1,11 +1,11 @@
 //! Slint の `global Bridge` / `global Theme` と `fuda-core` の型変換・橋渡し（SPEC §9.2, §9.4）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use fuda_core::repo::{cards, settings};
 use fuda_core::{
-    AppSettings, CardColor, Command, Connection, FontSize, Place, ResumeView,
+    AppSettings, Card, CardColor, Command, Connection, FontSize, Place, ResumeView,
     ThemeKind as CoreThemeKind,
 };
 use i_slint_core::{MotionPreference, with_existing_context};
@@ -15,8 +15,8 @@ use crate::autosave::AutosaveController;
 use crate::history::History;
 use crate::resume;
 use crate::ui::{
-    AppWindow, Bridge, CardColorKind, FontSizeKind, PlaceKind, Theme, ThemeKind as UiThemeKind,
-    ViewKind,
+    AppWindow, Bridge, CardColorKind, FontSizeKind, PlaceKind, StatusKind, Theme,
+    ThemeKind as UiThemeKind, ViewKind,
 };
 
 /// `fuda_core::ThemeKind` を Slint の `ThemeKind` へ変換する
@@ -174,6 +174,7 @@ pub fn apply_appearance(app: &AppWindow, settings: &AppSettings) {
     theme.set_kind(to_ui_theme_kind(settings.theme));
     theme.set_font_size_kind(to_ui_font_size_kind(settings.font_size));
     theme.set_reduce_motion(settings.reduce_motion);
+    apply_scroll_motion(settings.reduce_motion);
 }
 
 /// 現在の表示画面を `global Bridge` へ反映する
@@ -188,7 +189,14 @@ pub fn apply_current_view(app: &AppWindow, view: ViewKind) {
 
 // Slint 1.19 の標準 ScrollView は Theme の duration とは別に、この設定を参照する。
 // 「オフ」に戻すときも OS が指定した動きの抑制は解除しない。
-fn apply_scroll_motion(reduce: bool, system: MotionPreference) {
+thread_local! {
+    // Slint のコンテキストと同じスレッドで、fuda が上書きする前の OS 設定を保持する。
+    static SYSTEM_MOTION: Cell<MotionPreference> =
+        Cell::new(with_existing_context(|ctx| ctx.motion_preference()).unwrap_or_default());
+}
+
+fn apply_scroll_motion(reduce: bool) {
+    let system = SYSTEM_MOTION.get();
     let _ = with_existing_context(|ctx| {
         ctx.set_motion_preference(if reduce {
             MotionPreference::Reduced
@@ -198,7 +206,22 @@ fn apply_scroll_motion(reduce: bool, system: MotionPreference) {
     });
 }
 
-const APPEARANCE_ERROR: &str = "設定を保存できませんでした。もう一度ためしてください。";
+/// メッセージと対応する操作を一緒に更新し、消えるボタンからフォーカスを移す。
+pub(crate) fn set_status(app: &AppWindow, message: &str, can_undo: bool) {
+    let bridge = app.global::<Bridge>();
+    let show_undo = can_undo && !message.is_empty();
+    app.invoke_prepare_status_change(show_undo, !message.is_empty());
+    bridge.set_operation_message(message.into());
+    bridge.set_status_kind(StatusKind::Message);
+    bridge.set_status_can_undo(show_undo);
+}
+
+pub(crate) fn show_error(app: &AppWindow, kind: StatusKind) {
+    app.invoke_prepare_status_change(false, true);
+    let bridge = app.global::<Bridge>();
+    bridge.set_status_kind(kind);
+    bridge.set_status_can_undo(false);
+}
 
 /// 保存できた設定だけを画面に反映する。入力中の下書きの「未保存」は維持する。
 fn finish_appearance_save(
@@ -206,26 +229,14 @@ fn finish_appearance_save(
     result: fuda_core::CoreResult<()>,
     apply: impl FnOnce(),
 ) {
-    let bridge = window.global::<Bridge>();
     if let Err(err) = result {
         eprintln!("エラー: 見た目の保存: {err}");
-        bridge.set_status_message(APPEARANCE_ERROR.into());
-        bridge.set_status_can_undo(false);
-        if bridge.get_save_status_text() == crate::autosave::LABEL_SAVED {
-            bridge.set_save_status_text("".into());
-        }
+        show_error(window, StatusKind::AppearanceError);
         return;
     }
     apply();
-    if bridge.get_status_message() == APPEARANCE_ERROR {
-        bridge.set_status_message("".into());
-    }
-    restore_saved_label(&bridge);
-}
-
-fn restore_saved_label(bridge: &Bridge<'_>) {
-    if bridge.get_save_status_text().is_empty() {
-        bridge.set_save_status_text(crate::autosave::LABEL_SAVED.into());
+    if window.global::<Bridge>().get_status_kind() == StatusKind::AppearanceError {
+        set_status(window, "", false);
     }
 }
 
@@ -235,13 +246,7 @@ fn restore_saved_label(bridge: &Bridge<'_>) {
 pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
     let bridge = app.global::<Bridge>();
 
-    let system_motion = Rc::new(std::cell::Cell::new(
-        with_existing_context(|ctx| ctx.motion_preference()).unwrap_or_default(),
-    ));
-    apply_scroll_motion(
-        app.global::<Theme>().get_reduce_motion(),
-        system_motion.get(),
-    );
+    apply_scroll_motion(app.global::<Theme>().get_reduce_motion());
 
     // Windows の winit はウィンドウのフォーカス変更ごとに OS 設定を再読込する。
     // その直後、次のイベントを処理する前に fuda の設定を重ねる。
@@ -249,14 +254,13 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
     {
         use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
         let weak = app.as_weak();
-        let system = Rc::clone(&system_motion);
         let mut refresh = false;
         app.window().on_winit_window_event(move |_, event| {
             if refresh && let Some(window) = weak.upgrade() {
                 if let Ok(pref) = with_existing_context(|ctx| ctx.motion_preference()) {
-                    system.set(pref);
+                    SYSTEM_MOTION.set(pref);
                 }
-                apply_scroll_motion(window.global::<Theme>().get_reduce_motion(), system.get());
+                apply_scroll_motion(window.global::<Theme>().get_reduce_motion());
             }
             refresh = matches!(event, winit::event::WindowEvent::Focused(_));
             EventResult::Propagate
@@ -297,7 +301,7 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
                 let save_result = settings::set_reduce_motion(&conn.borrow(), reduce);
                 finish_appearance_save(&window, save_result, || {
                     window.global::<Theme>().set_reduce_motion(reduce);
-                    apply_scroll_motion(reduce, system_motion.get());
+                    apply_scroll_motion(reduce);
                 });
             }
         });
@@ -305,11 +309,34 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
 }
 
 /// 保存エラー時に状態バーへ分かりやすいメッセージを出す（SPEC §6.5）
-fn report_save_error(app: &AppWindow, context: &str, err: &anyhow::Error) {
-    eprintln!("エラー: {context}: {err}");
+fn finish_resume_save(app: &AppWindow, context: &str, result: anyhow::Result<()>) {
+    if let Err(err) = result {
+        eprintln!("エラー: {context}: {err}");
+        show_error(app, StatusKind::SaveError);
+    } else if matches!(
+        app.global::<Bridge>().get_status_kind(),
+        StatusKind::AppearanceError | StatusKind::SaveError
+    ) {
+        set_status(app, "", false);
+    }
+}
+
+/// 開くときも復元時も、表示できるカードの ID とタイトルだけを一緒に反映する。
+pub(crate) fn apply_opened_card(app: &AppWindow, card: Option<Card>) -> Option<i64> {
     let bridge = app.global::<Bridge>();
-    bridge.set_status_message("保存できませんでした。もう一度ためしてください。".into());
-    bridge.set_status_can_undo(false);
+    if let Some(card) = card.filter(Card::is_active)
+        && let Ok(id) = i32::try_from(card.id)
+    {
+        bridge.set_opened_card_id(id);
+        bridge.set_opened_card_title(card.title.into());
+        return Some(card.id);
+    }
+    if app.get_is_detail_open() {
+        app.invoke_restore_focus();
+    }
+    bridge.set_opened_card_id(-1);
+    bridge.set_opened_card_title("".into());
+    None
 }
 
 /// サイドバーおよびショートカットからの画面切替コールバックを接続し、前回の画面を保存する
@@ -328,9 +355,7 @@ pub fn bind_navigation_callbacks(
             apply_current_view(&window, view);
             // 狭い 1 列表示でカードが開いていた場合は、移った先の画面見出しが見えるよう閉じる
             let closed_card = if window.get_is_narrow() && window.get_is_detail_open() {
-                let b = window.global::<Bridge>();
-                b.set_opened_card_id(-1);
-                b.set_opened_card_title("".into());
+                apply_opened_card(&window, None);
                 true
             } else {
                 false
@@ -347,9 +372,7 @@ pub fn bind_navigation_callbacks(
                 let _ = resume::save_current_window_bounds(&window, &db);
                 view_res.and(card_res)
             };
-            if let Err(err) = save_result {
-                report_save_error(&window, "画面切替状態の保存", &err);
-            }
+            finish_resume_save(&window, "画面切替状態の保存", save_result);
         }
     });
 }
@@ -371,24 +394,23 @@ pub fn bind_layout_callbacks(
                 return;
             }
             if let Some(window) = weak.upgrade() {
-                let (fetched_title, save_result) = {
-                    let db = conn.borrow();
-                    let fetched_title = cards::get_card(&db, i64::from(card_id))
-                        .ok()
-                        .flatten()
-                        .map(|c| c.title);
-                    let res = resume::save_opened_card(&db, Some(i64::from(card_id)));
-                    let _ = resume::save_current_window_bounds(&window, &db);
-                    (fetched_title, res)
+                let card = cards::get_card(&conn.borrow(), i64::from(card_id));
+                let card = match card {
+                    Ok(card) => card,
+                    Err(err) => {
+                        eprintln!("エラー: カードの取得に失敗しました: {err}");
+                        show_error(&window, StatusKind::OpenError);
+                        return;
+                    }
                 };
-                let b = window.global::<Bridge>();
-                b.set_opened_card_id(card_id);
-                if let Some(title) = fetched_title {
-                    b.set_opened_card_title(title.into());
-                }
-                if let Err(err) = save_result {
-                    report_save_error(&window, "開いているカードの保存", &err);
-                }
+                let opened_id = apply_opened_card(&window, card);
+                let save_result = {
+                    let db = conn.borrow();
+                    let res = resume::save_opened_card(&db, opened_id);
+                    let _ = resume::save_current_window_bounds(&window, &db);
+                    res
+                };
+                finish_resume_save(&window, "開いているカードの保存", save_result);
             }
         });
     }
@@ -402,18 +424,14 @@ pub fn bind_layout_callbacks(
                 return;
             }
             if let Some(window) = weak.upgrade() {
-                let b = window.global::<Bridge>();
-                b.set_opened_card_id(-1);
-                b.set_opened_card_title("".into());
+                apply_opened_card(&window, None);
                 let save_result = {
                     let db = conn.borrow();
                     let res = resume::save_opened_card(&db, None);
                     let _ = resume::save_current_window_bounds(&window, &db);
                     res
                 };
-                if let Err(err) = save_result {
-                    report_save_error(&window, "カードを閉じた状態の保存", &err);
-                }
+                finish_resume_save(&window, "カードを閉じた状態の保存", save_result);
             }
         });
     }
@@ -422,10 +440,7 @@ pub fn bind_layout_callbacks(
         let weak = app.as_weak();
         bridge.on_dismiss_status(move || {
             if let Some(window) = weak.upgrade() {
-                let b = window.global::<Bridge>();
-                b.set_status_message("".into());
-                b.set_status_can_undo(false);
-                restore_saved_label(&b);
+                set_status(&window, "", false);
             }
         });
     }
@@ -445,8 +460,7 @@ pub fn record_command(
         (h.can_undo(), h.can_redo())
     };
     let bridge = app.global::<Bridge>();
-    bridge.set_status_message(custom_message.unwrap_or(default_label).into());
-    bridge.set_status_can_undo(can_undo);
+    set_status(app, custom_message.unwrap_or(default_label), can_undo);
     bridge.set_status_can_redo(can_redo);
 }
 
@@ -459,13 +473,10 @@ fn sync_opened_card_from_db(app: &AppWindow, conn: &Connection) {
     }
 
     match cards::get_card(conn, i64::from(current_id)) {
-        Ok(Some(card)) if card.is_active() => {
-            bridge.set_opened_card_title(card.title.into());
-        }
-        Ok(_) => {
-            bridge.set_opened_card_id(-1);
-            bridge.set_opened_card_title("".into());
-            let _ = resume::save_opened_card(conn, None);
+        Ok(card) => {
+            if apply_opened_card(app, card).is_none() {
+                let _ = resume::save_opened_card(conn, None);
+            }
         }
         Err(err) => {
             eprintln!("警告: 開いているカードの同期に失敗しました: {err}");
@@ -504,16 +515,17 @@ pub fn bind_history_callbacks(
                 (Ok(Some(_cmd)), can_undo, can_redo) => {
                     sync_opened_card_from_db(&window, &conn.borrow());
                     let b = window.global::<Bridge>();
-                    b.set_status_message("元に戻しました".into());
-                    b.set_status_can_undo(can_undo);
+                    set_status(&window, "元に戻しました", can_undo);
                     b.set_status_can_redo(can_redo);
                 }
                 (Ok(None), _, _) => {}
                 (Err(err), _, _) => {
                     eprintln!("エラー: 元に戻す処理に失敗しました: {err}");
-                    let b = window.global::<Bridge>();
-                    b.set_status_message("元に戻せませんでした。もう一度ためしてください。".into());
-                    b.set_status_can_undo(false);
+                    set_status(
+                        &window,
+                        "元に戻せませんでした。もう一度ためしてください。",
+                        false,
+                    );
                 }
             }
         });
@@ -541,16 +553,17 @@ pub fn bind_history_callbacks(
                 (Ok(Some(_cmd)), can_undo, can_redo) => {
                     sync_opened_card_from_db(&window, &conn.borrow());
                     let b = window.global::<Bridge>();
-                    b.set_status_message("やり直しました".into());
-                    b.set_status_can_undo(can_undo);
+                    set_status(&window, "やり直しました", can_undo);
                     b.set_status_can_redo(can_redo);
                 }
                 (Ok(None), _, _) => {}
                 (Err(err), _, _) => {
                     eprintln!("エラー: やり直す処理に失敗しました: {err}");
-                    let b = window.global::<Bridge>();
-                    b.set_status_message("やり直せませんでした。もう一度ためしてください。".into());
-                    b.set_status_can_undo(false);
+                    set_status(
+                        &window,
+                        "やり直せませんでした。もう一度ためしてください。",
+                        false,
+                    );
                 }
             }
         });

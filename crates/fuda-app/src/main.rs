@@ -27,7 +27,22 @@ fn configure_backend() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn app_clock() -> anyhow::Result<Rc<dyn Clock>> {
+    #[cfg(feature = "dev-clock")]
+    if let Some(raw) = std::env::var_os("FUDA_FAKE_NOW") {
+        let value = raw
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("FUDA_FAKE_NOW は UTF-8 で指定してください"))?;
+        let clock = fuda_core::OffsetClock::parse_fake_now(value).map_err(|err| {
+            anyhow::anyhow!("FUDA_FAKE_NOW は YYYY-MM-DD HH:MM で指定してください: {err}")
+        })?;
+        return Ok(Rc::new(clock));
+    }
+    Ok(Rc::new(SystemClock))
+}
+
 fn main() -> anyhow::Result<()> {
+    let clock = app_clock()?;
     configure_backend()?;
 
     if let Err(err) = fonts::register_bundled_fonts() {
@@ -36,7 +51,6 @@ fn main() -> anyhow::Result<()> {
 
     let data_dir = resume::resolve_data_dir();
     let db_path = resume::db_file_path(&data_dir);
-    let clock: Rc<dyn Clock> = Rc::new(SystemClock);
     let conn = db::open_file(&db_path, clock.now_utc_ms())?;
 
     let app = AppWindow::new()?;
@@ -62,15 +76,10 @@ fn main() -> anyhow::Result<()> {
     );
     resume::bind_window_close_save(&app, Rc::clone(&conn), Rc::clone(&autosave));
 
-    // 閉じる要求を経由せずイベントループが終了した場合も、下書きを残して再試行できるようにする。
-    loop {
-        app.run()?;
-        if autosave.finish_editing_session() {
-            break;
-        }
-    }
-    if let Err(err) = resume::save_current_window_bounds(&app, &conn.borrow()) {
-        eprintln!("警告: 終了後のウィンドウ寸法の保存に失敗しました: {err}");
+    app.run()?;
+    // OS からの終了など、閉じる要求を経由しなかった場合だけ最後に一度保存する。
+    if autosave.has_pending() && !autosave.flush_pending() {
+        anyhow::bail!("終了時に下書きを保存できませんでした。");
     }
     Ok(())
 }

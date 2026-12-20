@@ -4,6 +4,9 @@ import { Bridge } from "../bridge.slint";
 import { FudaButton } from "button.slint";
 
 export component StatusBar inherits Rectangle {
+    out property <bool> undo-focused;
+    out property <bool> dismiss-focused;
+
     vertical-stretch: 0;
     min-height: Theme.status-bar-min-height;
     background: Theme.surface;
@@ -34,9 +37,10 @@ export component StatusBar inherits Rectangle {
                 wrap: word-wrap;
             }
 
-            if Bridge.status-can-undo: FudaButton {
+            if Bridge.status-message != "" && Bridge.status-can-undo: FudaButton {
                 label: @tr("元に戻す");
                 compact: true;
+                focus-changed-event => { root.undo-focused = self.has-focus; }
                 clicked => { Bridge.undo(); }
             }
 
@@ -44,6 +48,7 @@ export component StatusBar inherits Rectangle {
                 label: @tr("閉じる");
                 a11y-label: @tr("メッセージを閉じる");
                 compact: true;
+                focus-changed-event => { root.dismiss-focused = self.has-focus; }
                 clicked => { Bridge.dismiss-status(); }
             }
 

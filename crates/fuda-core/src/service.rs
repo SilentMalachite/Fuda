@@ -271,6 +271,15 @@ pub fn create_card(
     })
 }
 
+fn ensure_not_deleted(card: &Card) -> CoreResult<()> {
+    if card.is_deleted() {
+        return Err(CoreError::InvariantViolation(
+            "ゴミ箱にあるカードは変更できません".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// カードのタイトルと本文を更新する（SPEC §8.5 #14）。
 pub fn update_card_text(
     conn: &mut Connection,
@@ -286,6 +295,7 @@ pub fn update_card_text(
         entity: "カード",
         id: card_id,
     })?;
+    ensure_not_deleted(&card)?;
 
     let before = CardTextState {
         title: card.title.clone(),
@@ -333,6 +343,7 @@ pub fn set_card_done(
     let tx = conn.transaction()?;
 
     let before = CardSnapshot::capture(&tx, card_id)?;
+    ensure_not_deleted(&before.card)?;
     let mut card = before.card.clone();
 
     if !card.place.supports_done() {
@@ -422,6 +433,7 @@ pub fn move_card(
     let tx = conn.transaction()?;
 
     let before = CardSnapshot::capture(&tx, card_id)?;
+    ensure_not_deleted(&before.card)?;
     let mut card = before.card.clone();
 
     let prev_place = card.place;
@@ -509,16 +521,13 @@ pub fn move_card(
     card.column_id = new_column_id;
     card.done_at = new_done_at;
 
-    // 知らせを外す前にログを退避する。繰り返しだけが外れる場合も §8.5 #7 を適用する。
+    // 知らせの削除・繰り返し解除・完了で片付ける記録を Undo 用に退避する（§8.5 #7）。
     let recurrence_removed_on = (before.recurrence.is_some()
         && !new_place.supports_event_fields()
         && new_place.supports_reminder())
     .then(|| clock.today_str());
-    let removed_logs = if !new_place.supports_reminder() || recurrence_removed_on.is_some() {
-        repo::reminders::take_logs_for_move(&tx, card.id, recurrence_removed_on.as_deref())?
-    } else {
-        Vec::new()
-    };
+    let removed_logs =
+        repo::reminders::take_logs_for_move(&tx, &card, recurrence_removed_on.as_deref())?;
 
     // 不変条件 #4: 移動先で使えない値は残さない
     if !new_place.supports_event_fields() {
@@ -535,11 +544,6 @@ pub fn move_card(
     // 不変条件 #11: pinned はメモだけ
     if !new_place.supports_pinned() {
         card.pinned = false;
-    }
-
-    // 不変条件 #7: 完了または対象外場所へ移したときは表示中・再通知待ちログを片付ける
-    if card.is_done() || !new_place.supports_reminder() {
-        repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
     }
 
     // 不変条件 #13: focus.card_id がやること/ボード以外へ移るか完了になったら解除
@@ -1061,6 +1065,67 @@ mod tests {
     }
 
     #[test]
+    fn moving_recurring_event_keeps_the_next_days_reminder_states() {
+        let (mut conn, clock) = setup();
+        let (_, _, _, done_col) = default_board_columns(&conn);
+        let mut input = CreateCardInput::new(Place::Events, "明日からの予定");
+        input.date = Some("2026-11-20".into());
+        let id = create_card(&mut conn, &clock, input).unwrap().value.id;
+        conn.execute(
+            "INSERT INTO recurrences (card_id, freq) VALUES (?1, 'daily')",
+            [id],
+        )
+        .unwrap();
+        for (time, state, again) in [
+            ("08:00", "done", None),
+            ("08:50", "showing", None),
+            ("08:55", "again", Some("2026-11-19 09:05")),
+        ] {
+            conn.execute(
+                "INSERT INTO reminders (card_id, kind, day_offset, at_time, created_at, updated_at)
+                 VALUES (?1, 'day_time', -1, ?2, 1, 1)",
+                params![id, time],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO reminder_log (reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at)
+                 VALUES (?1, '2026-11-20', '2026-11-19 ' || ?2, ?3, ?4, 1)",
+                params![conn.last_insert_rowid(), time, state, again],
+            )
+            .unwrap();
+        }
+
+        let states = |conn: &Connection| {
+            conn.query_row(
+                "SELECT group_concat(state ORDER BY fire_at) FROM reminder_log WHERE occurrence_date = '2026-11-20'",
+                [],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+        };
+        for target in [
+            MoveTarget::Tasks,
+            MoveTarget::Board { board_id: None },
+            MoveTarget::BoardColumn {
+                column_id: done_col,
+            },
+        ] {
+            let moved = move_card(&mut conn, &clock, id, target).unwrap();
+            let expected = if moved.value.is_done() {
+                "done"
+            } else {
+                "done,showing,again"
+            };
+            assert_eq!(states(&conn).as_deref(), Some(expected));
+            moved.command.undo(&mut conn).unwrap();
+            assert_eq!(states(&conn).as_deref(), Some("done,showing,again"));
+            moved.command.redo(&mut conn).unwrap();
+            assert_eq!(states(&conn).as_deref(), Some(expected));
+            moved.command.undo(&mut conn).unwrap();
+        }
+    }
+
+    #[test]
     fn invariant_8_new_cards_insert_at_top_per_container() {
         let (mut conn, clock) = setup();
         let c1 = create_card(
@@ -1244,6 +1309,23 @@ mod tests {
                 .value;
             assert_eq!(unchanged.position, b.position);
         }
+    }
+
+    #[test]
+    fn trashed_card_rejects_text_completion_and_move_changes() {
+        let (mut conn, clock) = setup();
+        let input = CreateCardInput::new(Place::Tasks, "元のカード");
+        let id = create_card(&mut conn, &clock, input).unwrap().value.id;
+        let trashed = trash_card(&mut conn, &clock, id).unwrap().value;
+
+        for result in [
+            update_card_text(&mut conn, &clock, id, "変更".into(), "本文".into()),
+            set_card_done(&mut conn, &clock, id, true),
+            move_card(&mut conn, &clock, id, MoveTarget::Notes),
+        ] {
+            assert!(matches!(result, Err(CoreError::InvariantViolation(_))));
+        }
+        assert_eq!(repo::cards::get_card(&conn, id).unwrap(), Some(trashed));
     }
 
     #[test]

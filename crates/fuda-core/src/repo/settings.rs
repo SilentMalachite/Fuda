@@ -825,28 +825,46 @@ pub fn set_backup_last_date(conn: &Connection, date: Option<&str>) -> CoreResult
 
 /// SPEC §8.4 の全設定を一括で読み込む（未設定キーは SPEC §5.12 の既定値を補う）。
 pub fn load_all(conn: &Connection) -> CoreResult<AppSettings> {
-    Ok(AppSettings {
-        font_size: get_font_size(conn)?,
-        theme: get_theme(conn)?,
-        reduce_motion: get_reduce_motion(conn)?,
-        week_start: get_week_start(conn)?,
-        notice_corner: get_notice_corner(conn)?,
-        notice_os_notification: get_notice_os_notification(conn)?,
-        notice_morning_time: get_notice_morning_time(conn)?,
-        notice_evening_time: get_notice_evening_time(conn)?,
-        notice_first_hint_shown: get_notice_first_hint_shown(conn)?,
-        close_behavior: get_close_behavior(conn)?,
-        launch_at_login: get_launch_at_login(conn)?,
-        resume_view: get_resume_view(conn)?,
-        resume_card_id: get_resume_card_id(conn)?,
-        resume_board_id: get_resume_board_id(conn)?,
-        resume_schedule_view: get_resume_schedule_view(conn)?,
-        resume_schedule_date: get_resume_schedule_date(conn)?,
-        resume_window: get_resume_window(conn)?,
-        resume_detail_more_open: get_resume_detail_more_open(conn)?,
-        focus_card_id: get_focus_card_id(conn)?,
-        backup_last_date: get_backup_last_date(conn)?,
-    })
+    let (loaded, errors) = load_for_startup(conn);
+    match errors.into_iter().next() {
+        Some(err) => Err(err),
+        None => Ok(loaded),
+    }
+}
+
+/// 起動時は読み込めなかったキーだけ既定値のまま残す。DB の値は書き換えない。
+pub fn load_for_startup(conn: &Connection) -> (AppSettings, Vec<CoreError>) {
+    let mut loaded = AppSettings::default();
+    let mut errors = Vec::new();
+    macro_rules! load {
+        ($field:ident, $getter:ident) => {
+            match $getter(conn) {
+                Ok(value) => loaded.$field = value,
+                Err(err) => errors.push(err),
+            }
+        };
+    }
+    load!(font_size, get_font_size);
+    load!(theme, get_theme);
+    load!(reduce_motion, get_reduce_motion);
+    load!(week_start, get_week_start);
+    load!(notice_corner, get_notice_corner);
+    load!(notice_os_notification, get_notice_os_notification);
+    load!(notice_morning_time, get_notice_morning_time);
+    load!(notice_evening_time, get_notice_evening_time);
+    load!(notice_first_hint_shown, get_notice_first_hint_shown);
+    load!(close_behavior, get_close_behavior);
+    load!(launch_at_login, get_launch_at_login);
+    load!(resume_view, get_resume_view);
+    load!(resume_card_id, get_resume_card_id);
+    load!(resume_board_id, get_resume_board_id);
+    load!(resume_schedule_view, get_resume_schedule_view);
+    load!(resume_schedule_date, get_resume_schedule_date);
+    load!(resume_window, get_resume_window);
+    load!(resume_detail_more_open, get_resume_detail_more_open);
+    load!(focus_card_id, get_focus_card_id);
+    load!(backup_last_date, get_backup_last_date);
+    (loaded, errors)
 }
 
 #[cfg(test)]

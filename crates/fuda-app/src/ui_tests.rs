@@ -52,6 +52,18 @@ struct TestRuntime {
     autosave: Rc<AutosaveController>,
 }
 
+impl TestRuntime {
+    fn create_card(&self, title: &str) -> i32 {
+        let created = service::create_card(
+            &mut self.conn.borrow_mut(),
+            self.clock.as_ref(),
+            CreateCardInput::new(Place::Inbox, title),
+        )
+        .unwrap();
+        i32::try_from(created.value.id).unwrap()
+    }
+}
+
 fn setup_test_runtime(app: &AppWindow) -> TestRuntime {
     let clock_val = FixedClock::parse_local("2026-11-19 09:00").unwrap();
     let conn = Rc::new(RefCell::new(
@@ -441,8 +453,7 @@ fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
 
     // カードを開くと通常幅では中央の一覧と右パネルが同時に表示される（SPEC §5.1）
     let bridge = app.global::<Bridge>();
-    bridge.set_opened_card_title("歯医者の予約".into());
-    bridge.invoke_open_card(42);
+    bridge.invoke_open_card(rt.create_card("歯医者の予約"));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
     assert!(app.get_is_detail_open());
@@ -492,8 +503,8 @@ fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
     // 条件 1: 幅 1100px 未満（960×640・標準 16px）は狭い 1 列表示（SPEC §5.1）
     app.window().set_size(PhysicalSize::new(960, 640));
     let bridge = app.global::<Bridge>();
-    bridge.set_opened_card_title("買い物メモ".into());
-    bridge.invoke_open_card(7);
+    let card = rt.create_card("買い物メモ");
+    bridge.invoke_open_card(card);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
     assert!(app.get_is_narrow());
@@ -535,7 +546,7 @@ fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
 
     app.global::<Theme>()
         .set_font_size_kind(FontSizeKind::Xlarge);
-    bridge.invoke_open_card(8);
+    bridge.invoke_open_card(card);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert!(app.get_is_narrow());
     let back_btn_xlarge = find_single_by_role_and_label(&app, AccessibleRole::Button, "一覧に戻る");
@@ -553,8 +564,7 @@ fn status_bar_and_min_size_max_font_keep_all_controls_accessible_and_in_bounds()
 
     // 状態バーにメッセージと［元に戻す］［閉じる］を表示した最大負荷状態
     let bridge = app.global::<Bridge>();
-    bridge.set_status_message("「歯医者」をやることへ移しました".into());
-    bridge.set_status_can_undo(true);
+    crate::bridge::set_status(&app, "「歯医者」をやることへ移しました", true);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
     // サイドバー 9 項目＋状態バー 2 ボタンすべてが 960×640 の枠内・44px 以上・a11y 完備であること
@@ -720,7 +730,8 @@ fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
     assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
 
     // 狭い 1 列表示でカードが開いているときに ⌘+3 を押すと、カードが閉じて「予定」の見出しが出る
-    bridge.invoke_open_card(99);
+    let card = rt.create_card("予定");
+    bridge.invoke_open_card(card);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert!(app.get_is_narrow() && app.get_is_detail_open());
     dispatch_modified_key(app.window(), Key::Control, "3");
@@ -729,7 +740,7 @@ fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
     assert!(!app.get_is_detail_open());
 
     // カードを開いた状態で Esc を押すとカードの中身が閉じる（SPEC §6.1）
-    bridge.invoke_open_card(100);
+    bridge.invoke_open_card(card);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert!(app.get_is_detail_open());
     dispatch_key_tap(app.window(), Key::Escape);
@@ -749,6 +760,137 @@ fn dispatch_modified_shift_key(window: &slint::Window, modifier: Key, key: &str)
     dispatch_key_tap(window, key);
     window.dispatch_event(WindowEvent::KeyReleased { text: shift_text });
     window.dispatch_event(WindowEvent::KeyReleased { text: mod_text });
+}
+
+#[test]
+fn open_card_clears_the_previous_card_for_missing_and_inactive_ids() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    let bridge = app.global::<Bridge>();
+    let active = rt.create_card("歯医者");
+    let deleted = rt.create_card("削除済み");
+    let archived = rt.create_card("しまったもの");
+    service::trash_card(&mut rt.conn.borrow_mut(), rt.clock.as_ref(), deleted.into()).unwrap();
+    service::archive_card(
+        &mut rt.conn.borrow_mut(),
+        rt.clock.as_ref(),
+        archived.into(),
+    )
+    .unwrap();
+
+    for invalid in [99, deleted, archived] {
+        bridge.invoke_open_card(active);
+        assert_eq!(bridge.get_opened_card_title(), "歯医者");
+        bridge.invoke_open_card(invalid);
+        assert!(!app.get_is_detail_open());
+        assert!(bridge.get_opened_card_title().is_empty());
+        assert_eq!(
+            settings::get_resume_card_id(&rt.conn.borrow()).unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn shortcuts_survive_clicks_that_remove_the_focused_button() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    bind_history_callbacks(
+        &app,
+        rt.conn.clone(),
+        rt.history.clone(),
+        rt.autosave.clone(),
+    );
+    let bridge = app.global::<Bridge>();
+    let created = service::create_card(
+        &mut rt.conn.borrow_mut(),
+        rt.clock.as_ref(),
+        CreateCardInput::new(Place::Inbox, "予定"),
+    )
+    .unwrap();
+    let id = created.value.id;
+    let click = |label: &str| {
+        find_single_by_role_and_label(&app, AccessibleRole::Button, label)
+            .mock_single_click(PointerEventButton::Left);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        assert!(
+            ElementQuery::from_root(&app)
+                .match_accessible_label(label)
+                .find_first()
+                .is_none()
+        );
+    };
+    for (width, label, key, view) in [
+        (1280, "カードの中身を閉じる", "2", ViewKind::Tasks),
+        (960, "一覧に戻る", "3", ViewKind::Events),
+    ] {
+        app.window().set_size(PhysicalSize::new(width, 640));
+        bridge.invoke_open_card(id as i32);
+        click(label);
+        dispatch_modified_key(app.window(), Key::Control, key);
+        assert_eq!(bridge.get_current_view(), view);
+    }
+
+    record_command(&app, &rt.history, created.command, None);
+    click("メッセージを閉じる");
+    dispatch_modified_key(app.window(), Key::Control, "z");
+    assert!(rt.history.borrow().can_redo());
+    dispatch_modified_shift_key(app.window(), Key::Control, "z");
+    click("元に戻す");
+    dispatch_modified_shift_key(app.window(), Key::Control, "z");
+    assert!(cards::get_card(&rt.conn.borrow(), id).unwrap().is_some());
+}
+
+#[test]
+fn modified_space_and_return_do_not_activate_focused_controls() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    let bridge = app.global::<Bridge>();
+    let modified_keys = || {
+        let enter: SharedString = Key::Return.into();
+        for modifier in [Key::Control, Key::Meta, Key::Alt, Key::Shift] {
+            dispatch_modified_key(app.window(), modifier, " ");
+            dispatch_modified_key(app.window(), modifier, enter.as_str());
+        }
+    };
+    find_single_by_role_and_label(&app, AccessibleRole::Tab, "設定")
+        .mock_single_click(PointerEventButton::Left);
+    apply_current_view(&app, ViewKind::Inbox);
+    modified_keys();
+    assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
+    dispatch_key_tap(app.window(), Key::Return);
+    assert_eq!(bridge.get_current_view(), ViewKind::Settings);
+
+    find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "配色：くらい")
+        .mock_single_click(PointerEventButton::Left);
+    app.global::<Theme>().set_kind(ThemeKind::Yasashii);
+    modified_keys();
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Yasashii);
+    dispatch_key_tap(app.window(), " ");
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Kurai);
+
+    // 閉じる操作を接続する前に、右パネルのボタンへフォーカスを移す。
+    let id = rt.create_card("買い物");
+    bridge.set_opened_card_id(id);
+    find_single_by_role_and_label(&app, AccessibleRole::Button, "カードの中身を閉じる")
+        .mock_single_click(PointerEventButton::Left);
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    modified_keys();
+    assert!(app.get_is_detail_open());
+    dispatch_key_tap(app.window(), Key::Escape);
+    assert!(!app.get_is_detail_open());
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    dispatch_modified_key(app.window(), Key::Control, "2");
+    assert_eq!(bridge.get_current_view(), ViewKind::Tasks);
 }
 
 #[test]
@@ -822,6 +964,10 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
 
     // 2. Windows / Linux: Ctrl+Z でカード作成も取り消され、開いていた右パネルも自動で閉じる
     bridge.set_is_macos(false);
+    // 右パネルのボタンにフォーカスしたまま、パネルごと消える操作を行う。
+    bridge.on_close_card(|| {});
+    find_single_by_role_and_label(&app, AccessibleRole::Button, "カードの中身を閉じる")
+        .mock_single_click(PointerEventButton::Left);
     // 1 文字単独の "z" は反応しない（SPEC §6.1）
     dispatch_key_tap(app.window(), "z");
     assert!(cards::get_card(&conn.borrow(), card_id).unwrap().is_some());
@@ -1252,6 +1398,151 @@ fn failed_autosave_blocks_switch_history_and_close_until_draft_is_saved() {
         .undo(&mut rt.conn.borrow_mut())
         .unwrap();
     assert_eq!(card(a).title, "A");
+}
+
+#[test]
+fn closing_with_a_persistent_save_failure_requires_a_current_warning() {
+    use slint::platform::WindowEventDispatchResult::{Accepted, Rejected};
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    resume::bind_window_close_save(&app, rt.conn.clone(), rt.autosave.clone());
+    let bridge = app.global::<Bridge>();
+    let id = i64::from(rt.create_card("保存済みの内容"));
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+    let close = || {
+        app.window()
+            .dispatch_event_with_result(WindowEvent::CloseRequested)
+            .unwrap()
+    };
+    assert!(rt.autosave.schedule_card_text_edit(id, "下書き", ""));
+    assert_eq!(close(), Rejected);
+    assert!(
+        bridge
+            .get_status_message()
+            .contains("未保存の入力は消えます")
+    );
+    assert!(rt.autosave.has_pending());
+
+    bridge.invoke_dismiss_status();
+    assert_eq!(bridge.get_save_status_text(), "未保存");
+    assert_eq!(close(), Rejected);
+    assert!(rt.autosave.schedule_card_text_edit(id, "次の入力", ""));
+    assert_eq!(close(), Rejected);
+    assert!(rt.autosave.has_pending());
+    assert_eq!(close(), Accepted);
+    assert!(!rt.autosave.has_active_session());
+    assert_eq!(
+        cards::get_card(&rt.conn.borrow(), id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "保存済みの内容"
+    );
+}
+
+#[test]
+fn save_indicator_recovers_across_operations_without_hiding_a_failed_draft() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    bind_history_callbacks(
+        &app,
+        rt.conn.clone(),
+        rt.history.clone(),
+        rt.autosave.clone(),
+    );
+    let b = app.global::<Bridge>();
+    let read_only = |enabled: bool| {
+        rt.conn
+            .borrow()
+            .pragma_update(None, "query_only", enabled)
+            .unwrap()
+    };
+    let fail_setting = || {
+        read_only(true);
+        b.invoke_set_theme(ThemeKind::Kurai);
+        assert_eq!(b.get_save_status_text(), "未保存");
+        assert!(!b.get_status_can_undo());
+        read_only(false);
+    };
+    fail_setting();
+    let created = service::create_card(
+        &mut rt.conn.borrow_mut(),
+        rt.clock.as_ref(),
+        CreateCardInput::new(Place::Inbox, "元の文字"),
+    )
+    .unwrap();
+    let id = created.value.id;
+    record_command(&app, &rt.history, created.command, None);
+    assert_eq!(b.get_save_status_text(), "保存済み");
+    assert!(b.get_status_can_undo());
+
+    fail_setting();
+    b.invoke_undo();
+    assert_eq!(b.get_save_status_text(), "保存済み");
+    fail_setting();
+    b.invoke_redo();
+    assert_eq!(b.get_save_status_text(), "保存済み");
+
+    fail_setting();
+    assert!(rt.autosave.schedule_card_text_edit(id, "編集", ""));
+    assert!(rt.autosave.flush_pending());
+    assert_eq!(b.get_save_status_text(), "保存済み");
+    assert!(b.get_status_message().is_empty());
+    assert!(rt.autosave.finish_editing_session());
+    assert!(!b.get_status_can_undo());
+    assert!(rt.history.borrow().can_undo());
+
+    read_only(true);
+    assert!(rt.autosave.schedule_card_text_edit(id, "未保存の入力", ""));
+    assert!(!rt.autosave.flush_pending());
+    read_only(false);
+    b.invoke_set_theme(ThemeKind::Kurai);
+    assert_eq!(b.get_save_status_text(), "未保存");
+    assert!(rt.autosave.finish_editing_session());
+    assert_eq!(b.get_save_status_text(), "保存済み");
+}
+
+#[test]
+fn startup_recovers_each_setting_and_reapplies_scroll_motion() {
+    use i_slint_core::{MotionPreference, with_existing_context};
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    let conn = rt.conn.borrow();
+    settings::set_font_size(&conn, FontSize::Max).unwrap();
+    settings::set_theme(&conn, CoreThemeKind::Kurai).unwrap();
+    settings::set_resume_view(&conn, ResumeView::Tasks).unwrap();
+    settings::set_raw(&conn, settings::KEY_RESUME_WINDOW, "invalid").unwrap();
+    assert!(settings::load_all(&conn).is_err());
+    let motion = || with_existing_context(|ctx| ctx.motion_preference()).unwrap();
+    let loaded = resume::restore_on_startup(&app, &conn).unwrap();
+    assert_eq!(loaded.resume_window, None);
+    assert_eq!(
+        app.global::<Theme>().get_font_size_kind(),
+        FontSizeKind::Max
+    );
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Kurai);
+    assert_eq!(app.global::<Bridge>().get_current_view(), ViewKind::Tasks);
+    assert_eq!(motion(), MotionPreference::Reduced);
+
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    settings::set_raw(&conn, settings::KEY_UI_THEME, "invalid").unwrap();
+    settings::set_reduce_motion(&conn, false).unwrap();
+    resume::restore_on_startup(&app, &conn).unwrap();
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Yasashii);
+    assert_eq!(
+        app.global::<Theme>().get_font_size_kind(),
+        FontSizeKind::Max
+    );
+    assert_eq!(motion(), MotionPreference::NoPreference);
+    assert!(settings::get_resume_window(&conn).is_err());
 }
 
 #[test]

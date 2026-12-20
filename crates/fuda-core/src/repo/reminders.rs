@@ -1,9 +1,9 @@
 //! `reminders` および `reminder_log` テーブルの読み書き。
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, named_params, params};
 
 use crate::error::{CoreError, CoreResult};
-use crate::model::{Reminder, ReminderKind, ReminderLog};
+use crate::model::{Card, Reminder, ReminderKind, ReminderLog};
 
 /// 指定カードに付いた知らせ一覧を取得する。
 pub fn list_by_card(conn: &Connection, card_id: i64) -> CoreResult<Vec<Reminder>> {
@@ -83,20 +83,33 @@ pub fn clear_active_logs_by_card(conn: &Connection, card_id: i64) -> CoreResult<
     Ok(affected)
 }
 
-/// 移動で失われる記録だけを取り出す。繰り返し解除時は過去の確認済みを残し、
-/// 知らせ自体を外すとき（today が None）は CASCADE で消える全件を退避する。
+/// 移動で失われる記録だけを取り出す。繰り返し解除時も、単発の予定に引き継ぐ
+/// 起点日の記録は残す。前日までに確認した知らせを再度出さないため（§10.5）。
 pub(crate) fn take_logs_for_move(
     conn: &Connection,
-    card_id: i64,
-    today: Option<&str>,
+    card: &Card,
+    recurrence_removed_on: Option<&str>,
 ) -> CoreResult<Vec<ReminderLog>> {
+    let remove_all = !card.place.supports_reminder();
+    if !remove_all && !card.is_done() && recurrence_removed_on.is_none() {
+        return Ok(Vec::new());
+    }
     let mut stmt = conn.prepare(
         "DELETE FROM reminder_log
-         WHERE reminder_id IN (SELECT id FROM reminders WHERE card_id = ?1)
-           AND (?2 IS NULL OR occurrence_date >= ?2 OR state IN ('showing', 'again'))
+         WHERE reminder_id IN (SELECT id FROM reminders WHERE card_id = :card_id)
+           AND (:remove_all
+                OR (:done AND state IN ('showing', 'again'))
+                OR (:today IS NOT NULL AND occurrence_date IS NOT :card_date
+                    AND (occurrence_date >= :today OR state IN ('showing', 'again'))))
          RETURNING id, reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at",
     )?;
-    let mut rows = stmt.query(params![card_id, today])?;
+    let mut rows = stmt.query(named_params! {
+        ":card_id": card.id,
+        ":remove_all": remove_all,
+        ":done": card.is_done(),
+        ":today": recurrence_removed_on,
+        ":card_date": card.date,
+    })?;
     let mut logs = Vec::new();
     while let Some(row) = rows.next()? {
         logs.push(ReminderLog {

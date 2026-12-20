@@ -8,13 +8,14 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fuda_core::{Clock, Command, Connection, service};
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::bridge::{set_status, show_error};
 use crate::history::History;
-use crate::ui::{AppWindow, Bridge};
+use crate::ui::{AppWindow, Bridge, StatusKind};
 
 /// 自動保存までの待ち時間（SPEC §6.4, §9.1）
 pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(300);
@@ -27,8 +28,6 @@ pub const LABEL_SAVED: &str = "保存済み";
 
 /// 保存に 1 秒以上かかったときだけの表示
 pub const LABEL_SAVING: &str = "保存中…";
-
-const SAVE_ERROR: &str = "保存できませんでした。もう一度ためしてください。";
 
 /// まだ DB へ書き込んでいない保留中のカード本文・タイトル編集
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +96,13 @@ impl AutosaveController {
             return false;
         }
 
+        // 新しい入力を、以前の警告に対する再クローズで破棄しない。
+        if let Some(window) = self.app_weak.upgrade()
+            && window.global::<Bridge>().get_status_kind() == StatusKind::CloseWarning
+        {
+            show_error(&window, StatusKind::SaveError);
+        }
+
         {
             let mut st = self.state.borrow_mut();
             st.pending = Some(PendingCardTextEdit {
@@ -126,7 +132,6 @@ impl AutosaveController {
             return false;
         };
 
-        let started_at = Instant::now();
         let result = {
             let mut db = self.conn.borrow_mut();
             service::update_card_text(
@@ -137,7 +142,6 @@ impl AutosaveController {
                 edit.body.clone(),
             )
         };
-        let elapsed = started_at.elapsed();
 
         match result {
             Ok(action) => {
@@ -152,15 +156,16 @@ impl AutosaveController {
                     }
                 }
                 if let Some(window) = self.app_weak.upgrade() {
-                    // 1 秒以上かかった場合でも完了後は必ず「保存済み」へ戻す
                     let b = window.global::<Bridge>();
-                    if b.get_status_message() == SAVE_ERROR {
-                        b.set_status_message("".into());
+                    if matches!(
+                        b.get_status_kind(),
+                        StatusKind::SaveError
+                            | StatusKind::CloseWarning
+                            | StatusKind::AppearanceError
+                    ) {
+                        set_status(&window, "", false);
                     }
-                    if elapsed >= SAVING_INDICATOR_THRESHOLD || b.get_save_status_text() == "未保存"
-                    {
-                        apply_save_status_text(&window, LABEL_SAVED);
-                    }
+                    apply_save_status_text(&window, LABEL_SAVED);
                 }
                 true
             }
@@ -174,10 +179,8 @@ impl AutosaveController {
                 }
                 eprintln!("エラー: 自動保存に失敗しました: {err}");
                 if let Some(window) = self.app_weak.upgrade() {
-                    let b = window.global::<Bridge>();
-                    b.set_status_message(SAVE_ERROR.into());
+                    show_error(&window, StatusKind::SaveError);
                     apply_save_status_text(&window, "未保存");
-                    b.set_status_can_undo(false);
                 }
                 false
             }
@@ -203,18 +206,31 @@ impl AutosaveController {
             return true;
         }
 
-        let (can_undo, can_redo) = {
-            let mut h = self.history.borrow_mut();
-            h.push(command);
-            (h.can_undo(), h.can_redo())
-        };
+        self.history.borrow_mut().push(command);
 
         if let Some(window) = self.app_weak.upgrade() {
             let b = window.global::<Bridge>();
-            b.set_status_can_undo(can_undo);
-            b.set_status_can_redo(can_redo);
-            apply_save_status_text(&window, LABEL_SAVED);
+            // 直前の案内が指す操作と、履歴の先頭にある文字編集は別の操作。
+            if b.get_status_can_undo() {
+                set_status(&window, "", false);
+            }
+            b.set_status_can_redo(false);
         }
+        true
+    }
+
+    /// 警告を表示したまま再度閉じた場合も保存を再試行し、失敗が続くときだけ破棄する。
+    #[must_use]
+    pub(crate) fn finish_for_close(&self, window: &AppWindow) -> bool {
+        let warned = window.global::<Bridge>().get_status_kind() == StatusKind::CloseWarning;
+        if self.finish_editing_session() {
+            return true;
+        }
+        if !warned {
+            show_error(window, StatusKind::CloseWarning);
+            return false;
+        }
+        *self.state.borrow_mut() = AutosaveState::default();
         true
     }
 
@@ -242,8 +258,8 @@ pub fn save_status_label_for_elapsed(in_progress: bool, elapsed: Duration) -> &'
 /// 状態バー右端の保存状態テキストを更新する
 pub fn apply_save_status_text(app: &AppWindow, label: &str) {
     let bridge = app.global::<Bridge>();
-    if bridge.get_save_status_text().as_str() != label {
-        bridge.set_save_status_text(label.into());
+    if bridge.get_draft_save_status().as_str() != label {
+        bridge.set_draft_save_status(label.into());
     }
 }
 
@@ -374,7 +390,9 @@ mod tests {
         assert!(autosave.finish_editing_session());
         assert!(!autosave.has_active_session());
         assert_eq!(history.borrow().undo_len(), 1);
-        assert!(bridge.get_status_can_undo());
+        assert!(history.borrow().can_undo());
+        assert!(bridge.get_status_message().is_empty());
+        assert!(!bridge.get_status_can_undo());
 
         // 1 回の Undo でセッション開始前の「最初のメモ」まで一気に戻る
         history.borrow_mut().undo(&mut conn.borrow_mut()).unwrap();

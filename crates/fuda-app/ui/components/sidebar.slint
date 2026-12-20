@@ -21,7 +21,9 @@ component SidebarNavItem inherits FocusScope {
     }
 
     key-pressed(event) => {
-        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+        if (root.enabled && !event.modifiers.control && !event.modifiers.meta
+            && !event.modifiers.alt && !event.modifiers.shift
+            && (event.text == Key.Return || event.text == " ")) {
             root.clicked();
             return EventResult.accept;
         }
