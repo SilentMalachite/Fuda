@@ -3,26 +3,26 @@
 > セッションの始めに、まずこのファイルを読む。作業の区切りごとに書き直す。
 > 途中で止まっても、次の人（次のセッションの AI も）がこのファイルだけで続きを始められるように書く。
 
-最終更新: 2026-12-01
+最終更新: 2026-12-20
 
 ## いまの状態（1行）
 
-Phase 0-14（Slint 1.19.0 組み込み MCP サーバーの有効化・Streamable HTTP 接続・要素ツリー／アクセシビリティ情報／スクリーンショット取得／UI 操作の実機確認および `CLAUDE.md` 更新）完了。次は Phase 0-15（Slint のテスト用バックエンドでボタンを押して結果を確かめる UI テスト方式の調査）。
+Phase 0-15（Slint 1.19.0 テスト用バックエンド `i-slint-backend-testing` によるヘッドレス UI テスト方式の調査・実装・検証）完了。次は Phase 0-16（Phase 0 の結果を `docs/spike-report.md` にまとめ、SPEC §13 の未決項目を整理する）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-15（Slint のテスト用バックエンドで、ボタンを押して結果を確かめるテストが書けるか調べる）を実施する。
+ROADMAP Phase 0-16（0-1〜0-15 の結果を `docs/spike-report.md` に項目ごとの「できた／できない／回避策」としてまとめ、SPEC §13 の 1・2・5 を整理する）を実施する。
 
 ## 最後にやったこと
 
-- `fuda-spike` を `SLINT_EMIT_DEBUG_INFO=1` と `--features dev-mcp`（`slint/mcp`）でオフラインビルドし、`SLINT_MCP_PORT=9315`（`SLINT_MCP_HOST=127.0.0.1`）を付けて実機起動した。
-- `claude` CLI 未導入環境のため Python HTTP JSON-RPC 2.0 クライアントから `POST http://127.0.0.1:9315/mcp`（Streamable HTTP）へ接続し、`initialize`・`notifications/initialized`・`tools/list`（18 ツール）を確認した。
-- Phase 0-14 レビュー指摘 5 点を反映し、以下を実施・再確認した:
-  - スパイク UI 9 ファイル（`main.slint`・`phase03`〜`phase10`）の自作操作部品へ `accessible-enabled: root.enabled;` および選択部品の `accessible-checkable` / `accessible-checked` を統一。
-  - `query_element_descendants` を先頭 `matchDescendants` なしで再実行し、`SpikeWindow` の 11 タブ・16 ボタンおよび `NoticeWindow` の 3 ボタンが重複ゼロで一致し、`accessibleEnabled: true`・`accessibleCheckable: true` と PNG スクリーンショット（メイン 960×760・知らせ窓 424×320）が取得できることを確認。
-  - `CLAUDE.md`・`docs/ROADMAP.md`・`docs/PROGRESS.md` に `query_element_descendants` の罠、自作部品の a11y 必須属性、PowerShell 環境変数の後片付け、初回ウィンドウ表示後の接続タイミング、`claude` CLI 代替検証の事実、および `SLINT_MCP_HOST` ループバック限定・`--all-features` 回避を追記。
+- `i-slint-backend-testing = "=1.19.0"` をルートの `[workspace.dependencies]` と `spike/fuda-spike` の `[dev-dependencies]` に追加した（`Cargo.lock` 既存・新規推移的クレート追加 0 件、リリースバイナリには含まれない）。
+- `spike/fuda-spike/build.rs` で `PROFILE == "debug"` のときのみ `CompilerConfiguration::new().with_debug_info(true)` を有効化し、`SLINT_EMIT_DEBUG_INFO=1` の手動指定なしで `cargo test --workspace` から `ElementHandle` 検索が動作しつつ、`release` ビルドにはデバッグ情報を含めない構成を実装した。
+- `spike/fuda-spike/src/ui_testing_spike.rs`（同期ヘッドレス UI テスト 8 件）と `spike/fuda-spike/tests/ui_event_loop_spike.rs`（イベントループ統合テスト 1 件）を追加し、`cargo fmt --all`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`（73 ユニット + 1 統合テスト、並列および `--test-threads=1` の両方）・`cargo check --workspace --release` がすべて通ることを確認した。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 0-15（Slint 1.19.0 テスト用バックエンドによるヘッドレス UI テスト方針の確定）: `i-slint-backend-testing = "=1.19.0"`（`slint` と厳密一致の内部クレート、`[dev-dependencies]` 専用）により、ディスプレイなしの CI 環境でもボタン押下・文字入力・ショートカット・`DragArea`/`DropArea` ドラッグ・`slint::Timer` モック時間発火・全操作要素の a11y 自動監査を自動テストできることを確定した。本番 `fuda-app` では以下の規約を採用する: (1) `build.rs` で `PROFILE == "debug"` のみ `with_debug_info(true)` を有効化する（`slint::slint!` マクロは `build.rs` を通らないため統合テストも `include_modules!()` または `fuda-app` の公開 UI 経由でテストする）、(2) 通常の同期テストは `init_no_event_loop()` を `thread_local!` フラグでスレッド当たり 1 回だけ初期化するラッパー経由で呼び出し（`--test-threads=1` 時の 2 回目 panic 防止）、`mock_elapsed_time` で動的要素ツリー確定と `slint::Timer`（300ms 自動保存／30秒知らせ確認）を実時間待ちなしで検証する、(3) `ElementHandle::find_by_accessible_label` 単独では親 `FocusScope` と子 `Text` の 2 件が一致するため `ElementQuery` で `match_accessible_role` と `match_accessible_label` を必ず併用する、(4) `capture-key-pressed` は子孫フォーカス時のみ発火するためショートカット検証前に要素へフォーカスを当てる、(5) `init_integration_test_with_system_time()` による非同期 `single_click().await` やワーカースレッドからの `invoke_from_event_loop` 検証はプロセスグローバル `EventLoopProxy` 制約のため `tests/*.rs` の独立統合テストに 1 テストとして分離する、(6) IME 変換中表示・他アプリ入力中のフォーカス非奪取・OS 通知・実ピクセル描画／文字切れはテスト用バックエンドでは検証できないため、Slint MCP サーバーおよび手動実機確認と役割分担する。
+- 2026-12-20 依存追加（`spike/fuda-spike` `[dev-dependencies]`）: `i-slint-backend-testing` `=1.19.0`（`GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`、`slint` と同一ライセンス・`Cargo.lock` 既存・新規推移的依存ゼロ・リリースバイナリ非混入）をヘッドレス UI テスト用に `[dev-dependencies]` へ追加。
 
 - 2026-12-01 Phase 0-14（Slint 1.19.0 MCP サーバーの接続仕様・罠・自作部品 a11y 契約）: `dev-mcp = ["slint/mcp"]` は開発専用（リリースビルドでは `--all-features` を使わず含めない）とし、ビルド時 `SLINT_EMIT_DEBUG_INFO=1`（`slint-build` が自動再ビルド）＋実行時 `SLINT_MCP_PORT=9315` で Streamable HTTP `http://127.0.0.1:9315/mcp` を使う（`localhost` は IPv6 `::1` 優先で失敗しうるため `127.0.0.1` 推奨、認証なしのため `SLINT_MCP_HOST` を `0.0.0.0` 等へ公開禁止、PowerShell では `try ... finally { Remove-Item ... }` で環境変数残留を防ぐ）。MCP サーバーは `set_window_shown_hook` により最初のウィンドウが `show()` されて `Slint MCP server listening on ...` が出たあとにポートを開く（HTTP 実装は `GET /mcp` に `404` 返却・`Transfer-Encoding: chunked` 非対応）。また Slint 1.19.0 の `query_element_descendants` は内部で最初から `query_descendants()`（子孫再帰）で始まるため、サーバー説明文と異なり `queryStack` 先頭に `{"matchDescendants": true}` を入れずフィルタ条件のみ渡す（入れると直下の子が漏れ深さ分だけ重複する）。さらに Slint は `TextInput` 以外に `accessible-enabled` を自動付与しないため、本番 `fuda-app` の自作操作部品（`FocusScope` 等）では `accessible-role`・`accessible-label`・`accessible-enabled: root.enabled;`・`accessible-action-default`（選択部品は `accessible-checkable` / `accessible-checked` も）を必須とする。`BackendSelector` は `SLINT_BACKEND=headless` 非対応（`create_backend()` 経路のみ対応）かつ `SystemTrayIcon` は macOS で AppKit 依存のため、MCP 実機検証は通常デスクトップの `winit`＋FemtoVG OpenGL バックエンドで行う。
 

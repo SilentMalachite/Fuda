@@ -11,6 +11,8 @@ mod single_instance;
 mod sleep_timer;
 mod sqlite_spike;
 mod tray;
+#[cfg(test)]
+mod ui_testing_spike;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
