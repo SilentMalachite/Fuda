@@ -61,7 +61,7 @@
 ## Phase 1　土台
 
 ### core
-- [ ] 1-1 `fuda-core` を作る。`model.rs`（Card, Step, Board, Column, Place, CardColor）。
+- [x] 1-1 `fuda-core` を作る。`model.rs`（Card, Step, Board, Column, Place, CardColor）。（`crates/fuda-core` を workspace に追加し、`#![deny(clippy::unwrap_used, clippy::expect_used)]`・`error.rs`（`CoreError`/`CoreResult`）・`model.rs`（`Card`, `Step`, `Board`, `Column`, `Place`, `CardColor`, `Recurrence`, `RecurrenceFreq`, `Weekday`, `RecurrenceSkip`, `Reminder`, `ReminderKind`, `ReminderState`, `ReminderLog` および検証・変換ヘルパー、単体テスト 8 件）を実装済み）
 - [ ] 1-2 `db.rs`: 接続、PRAGMA、マイグレーション `0001_init.sql`（§8.3。予定・繰り返し・知らせのテーブルも最初から入れる）。最初の起動でボードと列を作る。
 - [ ] 1-3 `dates.rs`: `Clock` トレイト。「今日」「明日」「11月25日（水）」の表示の言葉（§6.6）。
 - [ ] 1-4 `repo/` と `service.rs` の最初のもの: カードを作る、文字を変える、場所を移す、ゴミ箱へ入れる／戻す、並べ替え。§8.5 の 1〜4、8〜10 のテスト。

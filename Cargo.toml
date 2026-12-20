@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/fuda-core",
     "spike/fuda-spike",
 ]
 
@@ -14,5 +15,8 @@ i-slint-backend-testing = "=1.19.0"
 notify-rust = "4.19.0"
 raw-window-handle = "0.6.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 slint = { version = "=1.19.0", features = ["unstable-fontique-012", "unstable-winit-030", "raw-window-handle-06"] }
 slint-build = "=1.19.0"
+thiserror = "2.0.21"

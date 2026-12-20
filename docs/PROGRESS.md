@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 0-16（`docs/spike-report.md` 作成・SPEC §13 #1/#2/#5 確定・Phase 0 の全結果と代替策の整理）完了。macOS 先行分の Phase 0 はすべて完了し、次は Phase 1-1（`fuda-core` 作成・`model.rs`）へ進む（Windows 実機確認 7 項目は Windows 環境確保時に実施）。
+Phase 1-1（`crates/fuda-core` 作成・`error.rs`・`model.rs` 実装）完了。次は Phase 1-2（`db.rs`・マイグレーション `0001_init.sql`・初回起動時の既定ボード／列作成）へ進む（開始前に C-4 のボード削除・列削除・`is_done_column` 制約の整理も確認する）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-1（`crates/fuda-core` を作成し、`model.rs` に `Card`, `Step`, `Board`, `Column`, `Place`, `CardColor` 等を実装する。開始前に下記「まだ決まっていないこと・質問」の Phase 1 関連項目も必要に応じて確認する）を実施する。
+ROADMAP Phase 1-2（`crates/fuda-core/src/db.rs` と `migrations/0001_init.sql` を実装し、接続・PRAGMA・`PRAGMA user_version` マイグレーション・初回起動時の既定ボード／列作成とテストを書く。着手前に下記 C-4 のスキーマ・削除制約を確定する）を実施する。
 
 ## 最後にやったこと
 
-- Phase 0（`0-1`〜`0-15`、`0-8b` 含む）の全検証結果を `docs/spike-report.md` にまとめた（項目ごとの「できた／できない／回避策」、特に `0-7` フォーカス非奪取・`0-8` 閉鎖後継続・`0-8b` 二重起動防止のできない場合の代替策、依存ライセンス一覧、Phase 1 以降の申し送りを含む）。
-- `docs/SPEC.md` §13 の #5（フォーカスを奪わない方法が実現できない OS・環境でのフォールバック方針）を確定し、Phase 0 の結果（0-6 自作ピッカー、0-9 macOS `UNUserNotificationCenter`、0-10 `auto-launch` 不採用、0-15 `i-slint-backend-testing`）を `docs/SPEC.md`（§5.8 / §9.5 / §9.7 / §11.2 / §13）と `CLAUDE.md` へ反映した。
-- `docs/ROADMAP.md` の `0-16` を完了（`[x]`）とし、テスト・lint・書式チェックが引き続きすべて通ることを確認した。
+- `crates/fuda-core` クレートを新設してルート `Cargo.toml` の workspace に登録し、`#![deny(clippy::unwrap_used, clippy::expect_used)]` を有効化した。
+- `crates/fuda-core/src/error.rs`（`CoreError`, `CoreResult`）および `crates/fuda-core/src/model.rs`（`Place`, `CardColor`, `Board`, `Column`, `Card`, `Step`, `Recurrence`, `RecurrenceFreq`, `Weekday`, `RecurrenceSkip`, `Reminder`, `ReminderKind`, `ReminderState`, `ReminderLog`、SPEC §8.3/§8.5 に沿った能力判定・曜日 CSV 正規化・検証ヘルパー）を実装し、単体テスト 8 件を追加した。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（`fuda-core` 8 件＋`fuda-spike` 73 件＋統合テスト 1 件）がすべて通ることを確認し、`docs/ROADMAP.md` の `1-1` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-1（`fuda-core` 土台・`model.rs` 設計）:
+  - `crates/fuda-core` は Slint に依存せず、`#![deny(clippy::unwrap_used, clippy::expect_used)]`（テストモジュールのみ局所許可）で運用する。
+  - `ReminderKind` は不正な組み合わせを型で防ぐタグ付き enum（`BeforeStart { minutes_before: u16 }` / `DayTime { day_offset: i8, at_time: String }`）とし、`Column::wip_limit` は `Option<u32>`、`position` は先頭追加（最小値 − 1）で負数を取り得るため `i64`、`Weekday` は ISO 1〜7 の enum として CSV の厳密パースと昇順・重複除去フォーマットを提供する。
+  - 依存追加（`[workspace.dependencies]` および `crates/fuda-core`）: `serde` 1.0.229（`features = ["derive"]`）、`thiserror` 2.0.21、`serde_json` 1.0.154（`fuda-core` の `[dev-dependencies]`）— いずれも `MIT OR Apache-2.0`、既存 `Cargo.lock` と同一で新規推移的依存ゼロ。
 
 - 2026-12-20 Phase 0-16（`docs/spike-report.md` まとめ・SPEC §13 #5 確定・Phase 0 技術選定の仕様反映）:
   - SPEC §13 #5（知らせの窓のフォーカス非奪取がある OS でできない場合）は **SPEC §2 原則 4 を最優先し、フォーカスを奪う窓は出さない** 方針で確定した。非アクティブ最前面表示ができない OS・環境では他アプリ入力中に知らせの窓を自動表示せず、メインウィンドウ上部「いま出ている知らせ」欄＋OS 通知（無音）＋トレイ未確認表示へフォールバックする（macOS は 0-7a で実現確認済み、Windows は 0-7b 実装済み・実機確認予定）。
