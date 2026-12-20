@@ -23,6 +23,14 @@ pub enum CoreError {
         reason: String,
     },
 
+    /// 指定されたエンティティが見つからない。
+    #[error("{entity}が見つかりません（id={id}）")]
+    NotFound { entity: &'static str, id: i64 },
+
+    /// SPEC §8.5 などの不変条件・操作ルールに違反する操作。
+    #[error("{0}")]
+    InvariantViolation(String),
+
     /// SQLite の操作に失敗した。
     #[error("データベースの操作に失敗しました: {0}")]
     Db(#[from] rusqlite::Error),

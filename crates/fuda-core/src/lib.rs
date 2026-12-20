@@ -8,6 +8,8 @@ pub mod dates;
 pub mod db;
 pub mod error;
 pub mod model;
+pub mod repo;
+pub mod service;
 
 pub use dates::{Clock, FixedClock, OffsetClock, SystemClock};
 
