@@ -1718,6 +1718,8 @@ fn closing_with_a_persistent_save_failure_requires_a_current_warning() {
     assert!(rt.autosave.has_pending());
     assert_eq!(close(), Accepted);
     assert!(!rt.autosave.has_active_session());
+    assert!(bridge.get_status_message().is_empty());
+    assert_eq!(bridge.get_save_status_text(), "保存済み");
     assert_eq!(
         cards::get_card(&rt.conn.borrow(), id)
             .unwrap()
@@ -1928,4 +1930,69 @@ fn reduced_motion_reveals_focused_choice_without_intermediate_frames() {
     tick(300);
     assert!(first < start, "下の行までスクロールしていません");
     assert_eq!(first, choice.absolute_position().y);
+}
+
+#[test]
+fn detail_panel_keeps_close_button_unclipped_and_in_bounds_for_long_titles() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    app.window().set_size(PhysicalSize::new(1280, 800));
+
+    let bridge = app.global::<Bridge>();
+    let short_id = rt.create_card("短い");
+    let long_jp_id = rt.create_card(
+        "これは非常に長いカードのタイトルで右パネルの360ピクセル幅を大幅に超えて複数行に折り返される日本語文字列です",
+    );
+    let long_url_id = rt.create_card(
+        "https://example.com/very/long/url/without/any/spaces/at/all/abcdefghijklmnopqrstuvwxyz0123456789",
+    );
+
+    for font_size in [FontSizeKind::Standard, FontSizeKind::Large] {
+        app.global::<Theme>().set_font_size_kind(font_size);
+        bridge.invoke_open_card(short_id);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        assert!(!app.get_is_narrow());
+
+        let baseline_width =
+            find_single_by_role_and_label(&app, AccessibleRole::Button, "カードの中身を閉じる")
+                .size()
+                .width;
+        assert!(baseline_width >= 44.0);
+
+        for (card_id, title) in [
+            (
+                long_jp_id,
+                "これは非常に長いカードのタイトルで右パネルの360ピクセル幅を大幅に超えて複数行に折り返される日本語文字列です",
+            ),
+            (
+                long_url_id,
+                "https://example.com/very/long/url/without/any/spaces/at/all/abcdefghijklmnopqrstuvwxyz0123456789",
+            ),
+        ] {
+            bridge.invoke_open_card(card_id);
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+            let close_btn =
+                find_single_by_role_and_label(&app, AccessibleRole::Button, "カードの中身を閉じる");
+            let title_el = find_single_by_role_and_label(&app, AccessibleRole::Text, title);
+
+            assert_within_window(&close_btn, 1280.0, 800.0, "カードの中身を閉じる");
+            assert_within_window(&title_el, 1280.0, 800.0, title);
+            assert!(
+                (close_btn.size().width - baseline_width).abs() < 0.5,
+                "［閉じる］ボタン幅が押し潰されています ({font_size:?}): expected={baseline_width}, actual={}",
+                close_btn.size().width
+            );
+            assert!(close_btn.size().height >= 44.0);
+            assert!(
+                title_el.absolute_position().x + title_el.size().width
+                    <= close_btn.absolute_position().x + 0.5,
+                "タイトルと［閉じる］ボタンが重なっています ({font_size:?}): title_right={}, btn_x={}",
+                title_el.absolute_position().x + title_el.size().width,
+                close_btn.absolute_position().x
+            );
+        }
+    }
 }

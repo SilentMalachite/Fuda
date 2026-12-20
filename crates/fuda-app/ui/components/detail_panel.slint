@@ -21,6 +21,7 @@ export component DetailPanel inherits Rectangle {
             vertical-stretch: 0;
 
             Text {
+                min-width: 0px;
                 horizontal-stretch: 1;
                 text: Bridge.opened-card-title != "" ? Bridge.opened-card-title : @tr("カードの中身");
                 font-size: Theme.font-heading;
@@ -32,7 +33,7 @@ export component DetailPanel inherits Rectangle {
             }
 
             FudaButton {
-                cross-axis-self-alignment: root.is-narrow ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+                cross-axis-self-alignment: CrossAxisAlignment.start;
                 label: root.is-narrow ? @tr("← 一覧に戻る") : @tr("閉じる");
                 a11y-label: root.is-narrow ? @tr("一覧に戻る") : @tr("カードの中身を閉じる");
                 compact: !root.is-narrow;

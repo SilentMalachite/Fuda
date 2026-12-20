@@ -237,6 +237,8 @@ impl AutosaveController {
             return false;
         }
         *self.state.borrow_mut() = AutosaveState::default();
+        apply_save_status_text(window, LABEL_SAVED);
+        set_status(window, "", false);
         true
     }
 

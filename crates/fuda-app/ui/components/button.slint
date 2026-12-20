@@ -8,8 +8,8 @@ export component FudaButton inherits FocusScope {
     in property <bool> compact: false;
     callback clicked();
 
-    min-height: Theme.touch-min;
-    min-width: Theme.touch-min;
+    min-height: max(Theme.touch-min, content.min-height);
+    min-width: max(Theme.touch-min, content.min-width);
     accessible-role: button;
     accessible-label: root.a11y-label;
     accessible-enabled: root.enabled;
@@ -39,7 +39,7 @@ export component FudaButton inherits FocusScope {
 
         animate background { duration: Theme.motion-duration; }
 
-        HorizontalLayout {
+        content := HorizontalLayout {
             padding-left: Theme.space-3;
             padding-right: Theme.space-3;
             padding-top: Theme.space-1;
