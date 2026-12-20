@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use fuda_app::bridge;
 use fuda_app::fonts;
+use fuda_app::history::History;
 use fuda_app::resume;
 use fuda_app::ui::AppWindow;
 use fuda_core::{Clock, SystemClock, db};
@@ -42,9 +43,11 @@ fn main() -> anyhow::Result<()> {
     resume::restore_on_startup(&app, &conn)?;
 
     let conn = Rc::new(RefCell::new(conn));
+    let history = Rc::new(RefCell::new(History::new()));
     bridge::bind_appearance_callbacks(&app);
     bridge::bind_navigation_callbacks(&app, Rc::clone(&conn));
     bridge::bind_layout_callbacks(&app, Rc::clone(&conn));
+    bridge::bind_history_callbacks(&app, Rc::clone(&conn), Rc::clone(&history));
     resume::bind_window_close_save(&app, Rc::clone(&conn));
 
     app.run()?;

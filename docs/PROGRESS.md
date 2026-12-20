@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-10（`resume.rs`: OS 環境変数によるデータ保存先解決・前回の画面／カード／ウィンドウ寸法の DB 保存と復元）完了。次は Phase 1-11（`history.rs`: 元に戻す／やり直す、最大 100、`Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`、状態バー［元に戻す］）へ進む。
+Phase 1-11（`history.rs`: 元に戻す／やり直す［最大 100］、`Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`・Windows `Ctrl+Y`、状態バー［元に戻す］）完了。次は Phase 1-12（`autosave.rs`: 300ms 待って保存するしくみ・状態バー「保存済み」）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-11（`history.rs`: 最大 100 回の元に戻す／やり直すスタック、`Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`［Windows は `Ctrl+Y` も］、状態バーの［元に戻す］ボタンを実装する）を実施する。
+ROADMAP Phase 1-12（`autosave.rs`: `slint::Timer` で 300ms 待って自動保存し、連続入力を 1 欄 1 単位で `History` へまとめ、終了時・フォーカス喪失時に取りこぼしなくフラッシュするしくみと状態バー「保存済み」表示を実装する）を実施する。
 
 ## 最後にやったこと
 
-- データ保存先の解決方法を OS 標準の環境変数による直接解決（`directories` クレート不使用で `MPL-2.0` 回避、`FUDA_DATA_DIR` 上書き対応）に確定し、`docs/SPEC.md` §8.1 と `CLAUDE.md` へ反映した。
-- `crates/fuda-core/src/lib.rs` で `rusqlite::Connection` を再公開し、`crates/fuda-app/src/resume.rs`（`resolve_data_dir`・`db_file_path`・論理ピクセル寸法の正規化・`restore_on_startup`・削除済み／不在カードの安全片付け・終了時保存フック）を実装して `bridge.rs`・`main.rs` へ接続した。
-- `cargo fmt`・`cargo clippy -D warnings`・`cargo test --workspace`（全 127 件）・隔離 `FUDA_DATA_DIR` での実プロセス 2 回起動による再起動復元検証（Slint MCP）を完了し、`docs/ROADMAP.md` の `1-10` を完了（`[x]`）にした。
+- `crates/fuda-app/src/history.rs` に最大 100 操作を保持する `History`（`push`・`push_or_merge_text_edit`・エラー時スタック非破壊の `undo`/`redo`・`clear`・単体テスト 4 件）を実装した。
+- `crates/fuda-app/ui/bridge.slint` に `text-input-editing` を追加し、`ui/app.slint` に `Ctrl/⌘+Z`（元に戻す）・`Ctrl/⌘+Shift+Z` および Windows/Linux の `Ctrl+Y`（やり直す）ショートカットを実装した（文字入力欄編集中の優先ガードおよび 1 文字単独キー禁止を徹底）。
+- `crates/fuda-app/src/bridge.rs` と `src/main.rs` に `record_command`・`bind_history_callbacks`（状態バー［元に戻す］表示と開いているカードのタイトル同期／削除時自動閉鎖）を接続し、`ui_tests.rs` に両 OS ショートカット・状態バーボタン・入力欄優先ガードのテストを追加して `cargo fmt`・`cargo clippy -D warnings`・`cargo test --workspace`（全 132 件）を通過させ、`docs/ROADMAP.md` の `1-11` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-11（`history.rs` と Undo / Redo ショートカット設計）:
+  - `History::undo` / `redo` は `Command::undo` / `redo` の DB トランザクションが成功したときだけスタックを移動させ、失敗時はスタックを壊さずに状態バーへエラーメッセージを出す安全設計とした。
+  - SPEC §6.1 の「文字の入力欄にフォーカスがあり、その欄の中で編集した内容があるあいだは欄の文字編集だけを戻す／やり直す」要件に備え、`Bridge.text-input-editing` が `true` のあいだは `capture-key-pressed` が `Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`・`Ctrl+Y` を `EventResult.reject` で入力欄へ通す設計とした。
+  - Undo / Redo 後は `sync_opened_card_from_db` で開いているカードのタイトルを最新値へ同期し、カードが作成取り消し等で消えた・非アクティブになった場合は右パネルを自動で閉じて `resume.card_id` もクリアする。
 
 - 2026-12-20 Phase 1-10（データ保存先解決と `resume.rs` 設計）:
   - アプリのデータ保存先は `directories` クレート（`dirs-sys` → `option-ext` の `MPL-2.0` 依存）を使わず、`resume::resolve_data_dir()` で OS 標準の環境変数（macOS `$HOME/Library/Application Support/fuda`、Windows `%APPDATA%\fuda`、Linux `$XDG_DATA_HOME/fuda` / `$HOME/.local/share/fuda`、テスト・隔離用に `FUDA_DATA_DIR` 最優先）から直接解決する方針を確定した。

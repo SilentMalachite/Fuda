@@ -6,7 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use fuda_core::repo::settings;
+use fuda_core::repo::{cards, settings};
+use fuda_core::service::{self, CreateCardInput};
 use fuda_core::{
     AppSettings, CardColor, Clock, Connection, FixedClock, FontSize, Place, ResumeView,
     ThemeKind as CoreThemeKind, db,
@@ -17,11 +18,12 @@ use slint::{Color, ComponentHandle, PhysicalSize, SharedString};
 
 use crate::bridge::{
     apply_appearance, apply_current_view, apply_platform, bind_appearance_callbacks,
-    bind_layout_callbacks, bind_navigation_callbacks, from_ui_card_color, from_ui_font_size_kind,
-    from_ui_place_kind, from_ui_theme_kind, from_ui_view_kind, to_ui_card_color,
-    to_ui_font_size_kind, to_ui_place_kind, to_ui_theme_kind, to_ui_view_kind, view_title_ja,
-    view_to_place_kind,
+    bind_history_callbacks, bind_layout_callbacks, bind_navigation_callbacks, from_ui_card_color,
+    from_ui_font_size_kind, from_ui_place_kind, from_ui_theme_kind, from_ui_view_kind,
+    record_command, to_ui_card_color, to_ui_font_size_kind, to_ui_place_kind, to_ui_theme_kind,
+    to_ui_view_kind, view_title_ja, view_to_place_kind,
 };
+use crate::history::History;
 use crate::ui::{AppWindow, Bridge, CardColorKind, FontSizeKind, Theme, ThemeKind, ViewKind};
 
 /// テスト用バックエンドをスレッドごとに 1 回だけ初期化する（Phase 0-15 確定規約）
@@ -698,4 +700,151 @@ fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
     dispatch_key_tap(app.window(), Key::Escape);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert!(!app.get_is_detail_open());
+}
+
+fn dispatch_modified_shift_key(window: &slint::Window, modifier: Key, key: &str) {
+    let mod_text: SharedString = modifier.into();
+    let shift_text: SharedString = Key::Shift.into();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: mod_text.clone(),
+    });
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: shift_text.clone(),
+    });
+    dispatch_key_tap(window, key);
+    window.dispatch_event(WindowEvent::KeyReleased { text: shift_text });
+    window.dispatch_event(WindowEvent::KeyReleased { text: mod_text });
+}
+
+#[test]
+fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    let conn = open_test_db();
+    let history = Rc::new(RefCell::new(History::new()));
+    let clock = FixedClock::parse_local("2026-11-19 09:00").unwrap();
+
+    bind_layout_callbacks(&app, Rc::clone(&conn));
+    bind_history_callbacks(&app, Rc::clone(&conn), Rc::clone(&history));
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    // 操作 1: カード作成 + 操作 2: タイトル編集を履歴へ積む
+    let created = service::create_card(
+        &mut conn.borrow_mut(),
+        &clock,
+        CreateCardInput::new(Place::Inbox, "買い物"),
+    )
+    .unwrap();
+    let card_id = created.value.id;
+    record_command(&app, &history, created.command, None);
+
+    let bridge = app.global::<Bridge>();
+    bridge.invoke_open_card(i32::try_from(card_id).unwrap());
+
+    let edited = service::update_card_text(
+        &mut conn.borrow_mut(),
+        &clock,
+        card_id,
+        "買い物（牛乳）".to_owned(),
+        "駅前の店".to_owned(),
+    )
+    .unwrap();
+    record_command(
+        &app,
+        &history,
+        edited.command,
+        Some("カードの内容を変えました"),
+    );
+    bridge.set_opened_card_title("買い物（牛乳）".into());
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    // 1. 状態バーの［元に戻す］ボタンでタイトル編集を取り消す
+    let undo_btn = find_single_by_role_and_label(&app, AccessibleRole::Button, "元に戻す");
+    assert!(undo_btn.size().height >= 44.0 && undo_btn.size().width >= 44.0);
+    undo_btn.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物"
+    );
+    assert_eq!(bridge.get_opened_card_title().as_str(), "買い物");
+    assert_eq!(bridge.get_status_message().as_str(), "元に戻しました");
+    assert!(bridge.get_status_can_undo());
+    assert!(bridge.get_status_can_redo());
+
+    // 2. Windows / Linux: Ctrl+Z でカード作成も取り消され、開いていた右パネルも自動で閉じる
+    bridge.set_is_macos(false);
+    // 1 文字単独の "z" は反応しない（SPEC §6.1）
+    dispatch_key_tap(app.window(), "z");
+    assert!(cards::get_card(&conn.borrow(), card_id).unwrap().is_some());
+
+    dispatch_modified_key(app.window(), Key::Control, "z");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(cards::get_card(&conn.borrow(), card_id).unwrap().is_none());
+    assert!(!app.get_is_detail_open());
+    assert!(!bridge.get_status_can_undo());
+    assert!(bridge.get_status_can_redo());
+
+    // 3. Windows / Linux: Ctrl+Shift+Z でカード作成をやり直し、Ctrl+Y でタイトル編集もやり直す
+    dispatch_modified_shift_key(app.window(), Key::Control, "z");
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物"
+    );
+    assert_eq!(bridge.get_status_message().as_str(), "やり直しました");
+
+    dispatch_modified_key(app.window(), Key::Control, "y");
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物（牛乳）"
+    );
+
+    // 4. macOS: ⌘+Z / ⌘+Shift+Z が効き、⌘+Y は反応しない
+    bridge.set_is_macos(true);
+    dispatch_modified_key(app.window(), Key::Meta, "z");
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物"
+    );
+    dispatch_modified_key(app.window(), Key::Meta, "y");
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物"
+    );
+    dispatch_modified_shift_key(app.window(), Key::Meta, "z");
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物（牛乳）"
+    );
+
+    // 5. 文字入力欄で編集中（text-input-editing == true）は ⌘+Z がアプリ履歴を動かさない（SPEC §6.1）
+    bridge.set_text_input_editing(true);
+    dispatch_modified_key(app.window(), Key::Meta, "z");
+    assert_eq!(
+        cards::get_card(&conn.borrow(), card_id)
+            .unwrap()
+            .unwrap()
+            .title,
+        "買い物（牛乳）"
+    );
 }

@@ -41,6 +41,8 @@ export struct CardRow {
 export global Bridge {
     // OS 判定（SPEC §6.1: macOS は ⌘、Windows / Linux は Ctrl をショートカットに使う）
     in property <bool> is-macos: false;
+    // 文字入力欄で編集中か（true の間は Ctrl/⌘+Z 等を入力欄自身に優先させる。SPEC §6.1）
+    in-out property <bool> text-input-editing: false;
 
     // 現在の画面と一覧状態（Rust から流し込む）
     in property <ViewKind> current-view: ViewKind.inbox;

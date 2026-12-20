@@ -5,10 +5,12 @@ use std::rc::Rc;
 
 use fuda_core::repo::cards;
 use fuda_core::{
-    AppSettings, CardColor, Connection, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind,
+    AppSettings, CardColor, Command, Connection, FontSize, Place, ResumeView,
+    ThemeKind as CoreThemeKind,
 };
 use slint::ComponentHandle;
 
+use crate::history::History;
 use crate::resume;
 use crate::ui::{
     AppWindow, Bridge, CardColorKind, FontSizeKind, PlaceKind, Theme, ThemeKind as UiThemeKind,
@@ -316,6 +318,123 @@ pub fn bind_layout_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
                 let b = window.global::<Bridge>();
                 b.set_status_message("".into());
                 b.set_status_can_undo(false);
+            }
+        });
+    }
+}
+
+/// 変更操作を履歴へ積み、状態バーにメッセージと［元に戻す］ボタンを表示する（SPEC §6.4, §6.5）
+pub fn record_command(
+    app: &AppWindow,
+    history: &Rc<RefCell<History>>,
+    command: Command,
+    custom_message: Option<&str>,
+) {
+    let default_label = command.label_ja();
+    let (can_undo, can_redo) = {
+        let mut h = history.borrow_mut();
+        h.push(command);
+        (h.can_undo(), h.can_redo())
+    };
+    let bridge = app.global::<Bridge>();
+    bridge.set_status_message(custom_message.unwrap_or(default_label).into());
+    bridge.set_status_can_undo(can_undo);
+    bridge.set_status_can_redo(can_redo);
+}
+
+/// Undo / Redo 後に、開いているカードが DB 上の最新状態と矛盾しないよう同期する
+fn sync_opened_card_from_db(app: &AppWindow, conn: &Connection) {
+    let bridge = app.global::<Bridge>();
+    let current_id = bridge.get_opened_card_id();
+    if current_id < 0 {
+        return;
+    }
+
+    match cards::get_card(conn, i64::from(current_id)) {
+        Ok(Some(card)) if card.is_active() => {
+            bridge.set_opened_card_title(card.title.into());
+        }
+        Ok(_) => {
+            bridge.set_opened_card_id(-1);
+            bridge.set_opened_card_title("".into());
+            let _ = resume::save_opened_card(conn, None);
+        }
+        Err(err) => {
+            eprintln!("警告: 開いているカードの同期に失敗しました: {err}");
+        }
+    }
+}
+
+/// 状態バーの［元に戻す］および `Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`（Windows は `Ctrl+Y` も）を接続する
+pub fn bind_history_callbacks(
+    app: &AppWindow,
+    conn: Rc<RefCell<Connection>>,
+    history: Rc<RefCell<History>>,
+) {
+    let bridge = app.global::<Bridge>();
+
+    {
+        let weak = app.as_weak();
+        let conn = Rc::clone(&conn);
+        let history = Rc::clone(&history);
+        bridge.on_undo(move || {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let result = {
+                let mut db = conn.borrow_mut();
+                let mut h = history.borrow_mut();
+                let res = h.undo(&mut db);
+                (res, h.can_undo(), h.can_redo())
+            };
+            match result {
+                (Ok(Some(_cmd)), can_undo, can_redo) => {
+                    sync_opened_card_from_db(&window, &conn.borrow());
+                    let b = window.global::<Bridge>();
+                    b.set_status_message("元に戻しました".into());
+                    b.set_status_can_undo(can_undo);
+                    b.set_status_can_redo(can_redo);
+                }
+                (Ok(None), _, _) => {}
+                (Err(err), _, _) => {
+                    eprintln!("エラー: 元に戻す処理に失敗しました: {err}");
+                    let b = window.global::<Bridge>();
+                    b.set_status_message("元に戻せませんでした。もう一度ためしてください。".into());
+                    b.set_status_can_undo(false);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let conn = Rc::clone(&conn);
+        let history = Rc::clone(&history);
+        bridge.on_redo(move || {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let result = {
+                let mut db = conn.borrow_mut();
+                let mut h = history.borrow_mut();
+                let res = h.redo(&mut db);
+                (res, h.can_undo(), h.can_redo())
+            };
+            match result {
+                (Ok(Some(_cmd)), can_undo, can_redo) => {
+                    sync_opened_card_from_db(&window, &conn.borrow());
+                    let b = window.global::<Bridge>();
+                    b.set_status_message("やり直しました".into());
+                    b.set_status_can_undo(can_undo);
+                    b.set_status_can_redo(can_redo);
+                }
+                (Ok(None), _, _) => {}
+                (Err(err), _, _) => {
+                    eprintln!("エラー: やり直す処理に失敗しました: {err}");
+                    let b = window.global::<Bridge>();
+                    b.set_status_message("やり直せませんでした。もう一度ためしてください。".into());
+                    b.set_status_can_undo(false);
+                }
             }
         });
     }

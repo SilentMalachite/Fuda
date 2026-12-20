@@ -73,7 +73,7 @@
 - [x] 1-8 全体の配置（§5.1）: サイドバー、中央、右のパネル、状態バー。狭いときの1列表示。（`ui/components/{button,sidebar,detail_panel,status_bar}.slint` と `ui/app.slint` に SPEC §5.1 の全体配置［左サイドバー 9 項目・現在地背景色＋左太線・中央一覧・カード開放時の右パネル・下部状態バー・幅 1100px 未満または文字「特大」以上での 1 列表示＋「← 一覧に戻る」］を実装し、ヘッドレス UI テスト＋実機 MCP スクリーンショットで 960×640・26px 含む無破綻と a11y を確認済み）
 - [x] 1-9 サイドバーで画面を切り替える（中身はまだ空でよい。見出しだけ）。Ctrl/⌘+1〜5。（`ui/app.slint` にルート `FocusScope` と `capture-key-pressed`［macOS は `⌘+1〜5`、Windows/Linux は `Ctrl+1〜5`、1 文字単独キー非反応、`Esc` でカード閉鎖］、`src/bridge.rs` に `apply_platform`・`bind_navigation_callbacks`［9 画面の見出し切替・狭い表示時のカード自動閉鎖］を実装し、ヘッドレス UI テスト 2 件追加・全 123 件通過・実機 MCP での画面切替＋スクリーンショット確認済み）
 - [x] 1-10 `resume.rs`: 前回の画面・カード・ウィンドウの大きさを覚えて戻す。（データ保存先は OS 標準の環境変数による直接解決［`FUDA_DATA_DIR` 上書き対応、`directories` 不使用で `MPL-2.0` 回避］に確定して SPEC §8.1 / `CLAUDE.md` へ反映。`crates/fuda-app/src/resume.rs` と `main.rs`/`bridge.rs` 連携、Retina 論理寸法正規化・削除済み `resume.card_id` の自動片付け・単体テスト 4 件および隔離 `FUDA_DATA_DIR` での実プロセス 2 回起動復元検証まで完了）
-- [ ] 1-11 `history.rs`: 元に戻す／やり直す（Ctrl/⌘+Z, Ctrl/⌘+Shift+Z）。状態バーの［元に戻す］。
+- [x] 1-11 `history.rs`: 元に戻す／やり直す（Ctrl/⌘+Z, Ctrl/⌘+Shift+Z）。状態バーの［元に戻す］。（`crates/fuda-app/src/history.rs` に最大 100 操作の `History` スタックとテキスト連続編集まとめを実装し、`ui/app.slint`・`ui/bridge.slint` に `Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`・Windows `Ctrl+Y`［文字入力欄編集中 `text-input-editing` 優先ガード付き］、`src/bridge.rs` に `record_command`・`bind_history_callbacks`［状態バー［元に戻す］と開いているカードの整合同期］を実装、単体・UI テスト 5 件追加・全 132 件通過）
 - [ ] 1-12 `autosave.rs`: 300ms 待って保存する しくみ。状態バーの「保存済み」。
 - [ ] 1-13 設定画面の「見た目」だけ: 文字の大きさ、配色、動きを減らす（§5.12）。
 
