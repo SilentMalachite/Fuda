@@ -200,3 +200,40 @@ pub fn bind_appearance_callbacks(app: &AppWindow) {
         });
     }
 }
+
+/// 全体配置の基本操作（カード開閉・状態バーの閉じる）を接続する
+pub fn bind_layout_callbacks(app: &AppWindow) {
+    let bridge = app.global::<Bridge>();
+
+    {
+        let weak = app.as_weak();
+        bridge.on_open_card(move |card_id| {
+            if let Some(window) = weak.upgrade() {
+                let b = window.global::<Bridge>();
+                b.set_opened_card_id(card_id);
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        bridge.on_close_card(move || {
+            if let Some(window) = weak.upgrade() {
+                let b = window.global::<Bridge>();
+                b.set_opened_card_id(-1);
+                b.set_opened_card_title("".into());
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        bridge.on_dismiss_status(move || {
+            if let Some(window) = weak.upgrade() {
+                let b = window.global::<Bridge>();
+                b.set_status_message("".into());
+                b.set_status_can_undo(false);
+            }
+        });
+    }
+}

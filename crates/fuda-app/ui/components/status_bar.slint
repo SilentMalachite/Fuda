@@ -1,0 +1,59 @@
+// 下の状態バー（SPEC §5.1, §6.5: 常時表示・メッセージは 1 つ・［元に戻す］［閉じる］・右端に「保存済み」）
+import { Theme } from "../theme.slint";
+import { Bridge } from "../bridge.slint";
+import { FudaButton } from "button.slint";
+
+export component StatusBar inherits Rectangle {
+    vertical-stretch: 0;
+    min-height: Theme.status-bar-min-height;
+    background: Theme.surface;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: Theme.border-width;
+            background: Theme.border;
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-3;
+
+            // メッセージ（空のときも幅を埋めて「保存済み」を右端へ寄せる）
+            Text {
+                horizontal-stretch: 1;
+                text: Bridge.status-message;
+                font-size: Theme.font-small;
+                color: Theme.text;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+                wrap: word-wrap;
+            }
+
+            if Bridge.status-can-undo: FudaButton {
+                label: @tr("元に戻す");
+                compact: true;
+                clicked => { Bridge.undo(); }
+            }
+
+            if Bridge.status-message != "": FudaButton {
+                label: @tr("閉じる");
+                a11y-label: @tr("メッセージを閉じる");
+                compact: true;
+                clicked => { Bridge.dismiss-status(); }
+            }
+
+            Text {
+                text: Bridge.save-status-text;
+                font-size: Theme.font-small;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+    }
+}

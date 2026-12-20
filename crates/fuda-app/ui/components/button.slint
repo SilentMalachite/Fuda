@@ -1,0 +1,68 @@
+// 共通ボタン部品（SPEC §6.2 44px 以上・§6.3 3px フォーカス枠・§7.2 border-control・Phase 0-14 a11y 契約）
+import { Theme } from "../theme.slint";
+
+export component FudaButton inherits FocusScope {
+    in property <string> label;
+    in property <string> a11y-label: root.label;
+    in property <bool> primary: false;
+    in property <bool> compact: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    min-width: Theme.touch-min;
+    accessible-role: button;
+    accessible-label: root.a11y-label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        background: root.primary ? Theme.accent : Theme.surface;
+        border-width: root.has-focus ? Theme.focus-width : Theme.border-width;
+        border-color: root.has-focus ? Theme.focus : (root.primary ? Theme.accent : Theme.border-control);
+
+        animate background { duration: Theme.motion-duration; }
+
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+            alignment: center;
+
+            Text {
+                text: root.label;
+                font-size: root.compact ? Theme.font-small : Theme.font-base;
+                font-weight: root.primary ? 700 : 400;
+                color: root.primary ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+            }
+        }
+
+        TouchArea {
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => {
+                if (root.enabled) {
+                    root.focus();
+                    root.clicked();
+                }
+            }
+        }
+    }
+}

@@ -223,6 +223,22 @@ mod tests {
             ("ui/app.slint", include_str!("../ui/app.slint")),
             ("ui/theme.slint", include_str!("../ui/theme.slint")),
             ("ui/bridge.slint", include_str!("../ui/bridge.slint")),
+            (
+                "ui/components/button.slint",
+                include_str!("../ui/components/button.slint"),
+            ),
+            (
+                "ui/components/sidebar.slint",
+                include_str!("../ui/components/sidebar.slint"),
+            ),
+            (
+                "ui/components/detail_panel.slint",
+                include_str!("../ui/components/detail_panel.slint"),
+            ),
+            (
+                "ui/components/status_bar.slint",
+                include_str!("../ui/components/status_bar.slint"),
+            ),
         ] {
             assert!(
                 !content.contains(".ttf"),

@@ -1,0 +1,70 @@
+// 右のパネル: カードの中身（SPEC §5.1: 狭いときは中央を置き換え「← 一覧に戻る」を出す）
+import { Theme } from "../theme.slint";
+import { Bridge } from "../bridge.slint";
+import { FudaButton } from "button.slint";
+
+export component DetailPanel inherits Rectangle {
+    in property <bool> is-narrow: false;
+
+    background: Theme.surface;
+
+    VerticalLayout {
+        padding: Theme.space-4;
+        spacing: Theme.space-4;
+
+        if root.is-narrow: HorizontalLayout {
+            alignment: start;
+
+            FudaButton {
+                label: @tr("← 一覧に戻る");
+                a11y-label: @tr("一覧に戻る");
+                clicked => { Bridge.close-card(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: space-between;
+
+            Text {
+                horizontal-stretch: 1;
+                text: Bridge.opened-card-title != "" ? Bridge.opened-card-title : @tr("カードの中身");
+                font-size: Theme.font-heading;
+                font-weight: 700;
+                color: Theme.text;
+                line-height-factor: Theme.line-height;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+
+            if !root.is-narrow: FudaButton {
+                label: @tr("閉じる");
+                a11y-label: @tr("カードの中身を閉じる");
+                compact: true;
+                clicked => { Bridge.close-card(); }
+            }
+        }
+
+        Rectangle {
+            height: Theme.border-width;
+            background: Theme.border;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+
+            VerticalLayout {
+                alignment: start;
+
+                Text {
+                    text: @tr("カードの中身はここに表示されます。");
+                    font-size: Theme.font-base;
+                    color: Theme.text-muted;
+                    line-height-factor: Theme.line-height;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

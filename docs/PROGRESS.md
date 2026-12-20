@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-7（`crates/fuda-app` 作成・`build.rs`・`ui/theme.slint`・`ui/bridge.slint`・`ui/app.slint`・独立同梱フォント読込）完了。次は Phase 1-8（全体の配置: サイドバー、中央、右のパネル、状態バー、狭いときの 1 列表示）へ進む。
+Phase 1-8（SPEC §5.1 全体の配置: サイドバー・中央・右のパネル・状態バー・狭いときの 1 列表示）完了。次は Phase 1-9（サイドバーで画面を切り替える・見出し表示・`Ctrl/⌘+1〜5` ショートカット）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-8（SPEC §5.1 の全体の配置: サイドバー［上 5 場所＋下 4 画面、背景色と左の太線］、中央、右のパネル、状態バー、1100px 未満または文字「特大」以上の 1 列表示＋「← 一覧に戻る」）を実装する。
+ROADMAP Phase 1-9（サイドバーから 9 画面を切り替えられるようにし、各画面の見出し表示と `Ctrl/⌘+1〜5` ショートカットを実装する）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-app` を workspace へ追加し、`build.rs`（debug プロファイルのみ `with_debug_info(true)`）、`ui/theme.slint`（SPEC §7.1〜§7.5 の 3 配色 `yasashii`/`kurai`/`hakkiri` 全 12 トークン・カード色 7 種・4 文字サイズ 16/18/22/26px・固定論理 px 余白・`motion-duration`）、`ui/bridge.slint`（`PlaceKind`・`ViewKind`・`CardRow`・`global Bridge`）、`ui/app.slint`（最小 `AppWindow`）を実装した。
-- `crates/fuda-app/fonts/` に BIZ UDPゴシック（Regular/Bold）と `OFL.txt` を独立ファイルとして同梱し、`src/fonts.rs`（実行時読込と `OFL.txt` 参照）、`src/bridge.rs`（`fuda-core` との双方向型変換と外観・画面見出し同期）、`src/main.rs`、`src/ui_tests.rs`（ヘッドレス UI テスト 5 件＋フォントテスト 5 件）を実装した。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（全 119 件）、`dev-mcp`/`dev-preview`/`dev-clock` ビルド、および実機起動＋Slint MCP での要素ツリー・日本語アクセシビリティ・スクリーンショット確認を完了し、`docs/ROADMAP.md` の `1-7` を完了（`[x]`）にした。
+- `crates/fuda-app/ui/components/` に共通部品 `button.slint`（`FudaButton`: 44×44px 以上・3px フォーカス枠・`border-control`・a11y 契約完備）、`sidebar.slint`（上 5 場所大／下 4 画面小・選択背景＋左 4px 太線＋太字）、`detail_panel.slint`（通常時［閉じる］／狭い時［← 一覧に戻る］）、`status_bar.slint`（メッセージ・［元に戻す］・［閉じる］・右端「保存済み」）を実装し、`ui/app.slint` を SPEC §5.1 の全体配置へ更新した。
+- 幅 1100 論理px 未満または文字サイズ「特大」以上での 1 列表示（右パネルが中央を置き換え）を実装し、ルート `VerticalLayout` の座標・寸法明示で Slint の `is-narrow` バインディングループ警告を解消した。また実機 MCP スクリーンショット確認で見つかった `StatusBar` の縦伸びを `vertical-stretch: 0` で修正し、高さアサート付きヘッドレス UI テストを追加した。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（全 121 件）、および実機起動＋Slint MCP（9 項目 `Tab` の a11y・サイズ 44px 以上・修正後スクリーンショット目視）を確認し、`docs/ROADMAP.md` の `1-8` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-8（全体配置と Slint レイアウト規約）:
+  - `AppWindow` の `is-narrow`（`self.width < Theme.narrow-threshold || Theme.is-xlarge-or-more`）で子レイアウトを切り替える場合、ルート `VerticalLayout` に `x: 0px; y: 0px; width: 100%; height: 100%;` を明示してレイアウト最小幅から `Window.width` へのバインディングループを断つ（最小寸法は `Window` の `min-width` / `min-height` で保証する）。
+  - `StatusBar` は `vertical-stretch: 0` を明示して下部の帯高さを保ち、`DetailPanel` は狭いとき `horizontal-stretch: 1`、通常時は `width: Theme.detail-panel-width`（360px）と分岐させてサイドバーを圧迫しない構成とした。
+  - `Theme.sidebar-width: max(200px, root.font-base * 8.5)`（16〜22px は 200px、26px は 221px）とし、最小ウィンドウ 960×640・最大文字 26px でもサイドバー 9 項目すべてが 44px 以上かつスクロールなしで 1 画面内に収まることを確認した。
 
 - 2026-12-20 Phase 1-7（`fuda-app` クレートと `Theme` / `Bridge` の設計）:
   - `crates/fuda-app` は `src/lib.rs`（`bridge`, `fonts`, `ui`）と `src/main.rs` を分離し、`#![deny(clippy::unwrap_used, clippy::expect_used)]`（Slint 生成領域とテストのみ局所許可）を適用した。新規クレート追加や `Cargo.lock` への外部依存追加はゼロ（既存の `fuda-core`・`slint`・`slint-build`・`anyhow`・`i-slint-backend-testing` のみ使用）。

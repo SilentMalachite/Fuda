@@ -171,12 +171,15 @@ export global Theme {
     out property <length> notice-border-width: 3px;
     out property <length> touch-min: 44px;
 
-    // ウィンドウ寸法（SPEC §5.1, §8.4）
+    // ウィンドウ寸法・全体配置の基準幅（SPEC §5.1, §8.4）
     out property <length> window-min-width: 960px;
     out property <length> window-min-height: 640px;
     out property <length> window-default-width: 1280px;
     out property <length> window-default-height: 800px;
     out property <length> narrow-threshold: 1100px;
+    out property <length> sidebar-width: max(200px, root.font-base * 8.5);
+    out property <length> detail-panel-width: 360px;
+    out property <length> status-bar-min-height: 60px;
 
     // 動きの時間（SPEC §7.5: 「動きを減らす」オンは 0ms、オフでも 150ms 以下）
     out property <duration> motion-duration: root.reduce-motion ? 0ms : 150ms;

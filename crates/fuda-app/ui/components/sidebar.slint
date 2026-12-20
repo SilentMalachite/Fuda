@@ -1,0 +1,155 @@
+// 左サイドバー（SPEC §5.1: 上5つの場所を大きく、下4つを小さめに、背景色と左の太線で現在地を示す）
+import { Theme } from "../theme.slint";
+import { Bridge, ViewKind } from "../bridge.slint";
+
+component SidebarNavItem inherits FocusScope {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> secondary: false;
+    callback clicked();
+
+    min-height: Theme.touch-min;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == " ")) {
+            root.clicked();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        background: root.selected ? Theme.select : transparent;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
+        border-color: root.has-focus ? Theme.focus : transparent;
+
+        animate background { duration: Theme.motion-duration; }
+
+        // いまいる場所を示す左の太線（3px フォーカス枠と重ならない内側へ配置し、色だけにしない）
+        if root.selected: Rectangle {
+            x: Theme.focus-width + Theme.space-1;
+            y: Theme.space-2;
+            width: Theme.indicator-width;
+            height: parent.height - Theme.space-2 * 2;
+            border-radius: Theme.radius-sm;
+            background: Theme.accent;
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.focus-width + Theme.space-1 + Theme.indicator-width + Theme.space-2;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+
+            Text {
+                text: root.label;
+                font-size: root.secondary ? Theme.font-small : Theme.font-base;
+                font-weight: root.selected ? 700 : 400;
+                color: Theme.text;
+                vertical-alignment: center;
+                line-height-factor: Theme.line-height;
+                overflow: elide;
+            }
+        }
+
+        TouchArea {
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => {
+                if (root.enabled) {
+                    root.focus();
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    width: Theme.sidebar-width;
+    background: Theme.surface;
+
+    VerticalLayout {
+        padding: Theme.space-2;
+        spacing: Theme.space-1;
+        alignment: start;
+
+        // 上 5 つ: 場所（大きめ）
+        SidebarNavItem {
+            label: @tr("とりあえず");
+            selected: Bridge.current-view == ViewKind.inbox;
+            clicked => { Bridge.select-view(ViewKind.inbox); }
+        }
+        SidebarNavItem {
+            label: @tr("やること");
+            selected: Bridge.current-view == ViewKind.tasks;
+            clicked => { Bridge.select-view(ViewKind.tasks); }
+        }
+        SidebarNavItem {
+            label: @tr("予定");
+            selected: Bridge.current-view == ViewKind.events;
+            clicked => { Bridge.select-view(ViewKind.events); }
+        }
+        SidebarNavItem {
+            label: @tr("メモ");
+            selected: Bridge.current-view == ViewKind.notes;
+            clicked => { Bridge.select-view(ViewKind.notes); }
+        }
+        SidebarNavItem {
+            label: @tr("ボード");
+            selected: Bridge.current-view == ViewKind.board;
+            clicked => { Bridge.select-view(ViewKind.board); }
+        }
+
+        // 区切り線
+        VerticalLayout {
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-1;
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
+
+            Rectangle {
+                height: Theme.border-width;
+                background: Theme.border;
+            }
+        }
+
+        // 下 4 つ: 補助画面（小さめ）
+        SidebarNavItem {
+            label: @tr("いまの1つ");
+            secondary: true;
+            selected: Bridge.current-view == ViewKind.focus;
+            clicked => { Bridge.select-view(ViewKind.focus); }
+        }
+        SidebarNavItem {
+            label: @tr("さがす");
+            secondary: true;
+            selected: Bridge.current-view == ViewKind.search;
+            clicked => { Bridge.select-view(ViewKind.search); }
+        }
+        SidebarNavItem {
+            label: @tr("片付けたもの");
+            secondary: true;
+            selected: Bridge.current-view == ViewKind.tidy;
+            clicked => { Bridge.select-view(ViewKind.tidy); }
+        }
+        SidebarNavItem {
+            label: @tr("設定");
+            secondary: true;
+            selected: Bridge.current-view == ViewKind.settings;
+            clicked => { Bridge.select-view(ViewKind.settings); }
+        }
+    }
+}

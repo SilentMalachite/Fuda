@@ -6,14 +6,14 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use fuda_core::{AppSettings, CardColor, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind};
-use i_slint_backend_testing::ElementQuery;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::{Color, ComponentHandle, PhysicalSize};
 
 use crate::bridge::{
-    apply_appearance, apply_current_view, bind_appearance_callbacks, from_ui_card_color,
-    from_ui_font_size_kind, from_ui_place_kind, from_ui_theme_kind, from_ui_view_kind,
-    to_ui_card_color, to_ui_font_size_kind, to_ui_place_kind, to_ui_theme_kind, to_ui_view_kind,
-    view_title_ja, view_to_place_kind,
+    apply_appearance, apply_current_view, bind_appearance_callbacks, bind_layout_callbacks,
+    from_ui_card_color, from_ui_font_size_kind, from_ui_place_kind, from_ui_theme_kind,
+    from_ui_view_kind, to_ui_card_color, to_ui_font_size_kind, to_ui_place_kind, to_ui_theme_kind,
+    to_ui_view_kind, view_title_ja, view_to_place_kind,
 };
 use crate::ui::{AppWindow, Bridge, CardColorKind, FontSizeKind, Theme, ThemeKind, ViewKind};
 
@@ -294,38 +294,260 @@ fn bridge_callbacks_update_theme_and_enum_roundtrips() {
     }
 }
 
+fn find_single_by_role_and_label(
+    app: &AppWindow,
+    role: AccessibleRole,
+    label: &str,
+) -> ElementHandle {
+    let matches = ElementQuery::from_root(app)
+        .match_accessible_role(role)
+        .match_accessible_label(label)
+        .find_all();
+    assert_eq!(
+        matches.len(),
+        1,
+        "role={role:?}, accessible-label='{label}' に一致する要素が 1 件ではありません（実測: {} 件）",
+        matches.len()
+    );
+    matches.into_iter().next().unwrap()
+}
+
+fn assert_within_window(elem: &ElementHandle, max_w: f32, max_h: f32, label: &str) {
+    let pos = elem.absolute_position();
+    let size = elem.size();
+    assert!(
+        size.width > 0.0 && size.height > 0.0,
+        "要素 '{label}' の寸法が 0 です: {size:?}"
+    );
+    assert!(
+        pos.x >= -0.5 && pos.x + size.width <= max_w + 1.0,
+        "要素 '{label}' が横方向にはみ出しています: x={}, width={}, max_w={max_w}",
+        pos.x,
+        size.width
+    );
+    assert!(
+        pos.y >= -0.5 && pos.y + size.height <= max_h + 1.0,
+        "要素 '{label}' が縦方向にはみ出しています: y={}, height={}, max_h={max_h}",
+        pos.y,
+        size.height
+    );
+}
+
 #[test]
-fn app_window_renders_cleanly_at_min_size_and_max_font() {
+fn layout_shows_sidebar_center_status_and_wide_detail_panel() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().expect("AppWindow の生成に失敗");
-    app.global::<Theme>().set_font_size_kind(FontSizeKind::Max);
-    app.window().set_size(PhysicalSize::new(960, 640));
+    bind_layout_callbacks(&app);
+    app.window().set_size(PhysicalSize::new(1280, 800));
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 
-    // 見出し・案内文・保存済みテキストがすべて最小サイズ 960×640 の枠内に収まること
-    for label in [
+    // 通常幅（1280px）＋標準（16px）は 2 列表示（is_narrow == false）
+    assert!(!app.get_is_narrow());
+    assert!(!app.get_is_detail_open());
+
+    // サイドバー 9 項目がすべて role=Tab・a11y 契約・44px 以上で縦に重ならず収まること
+    let nav_labels = [
         "とりあえず",
-        "ここは空です。思いついたことを上の欄に書けます。",
+        "やること",
+        "予定",
+        "メモ",
+        "ボード",
+        "いまの1つ",
+        "さがす",
+        "片付けたもの",
+        "設定",
+    ];
+    let mut prev_bottom = -1.0_f32;
+    for (idx, label) in nav_labels.iter().enumerate() {
+        let tab = find_single_by_role_and_label(&app, AccessibleRole::Tab, label);
+        assert_eq!(tab.accessible_enabled(), Some(true));
+        assert_eq!(tab.accessible_checkable(), Some(true));
+        assert_eq!(tab.accessible_checked(), Some(idx == 0));
+        assert!(
+            tab.size().height >= 44.0,
+            "サイドバー項目 '{label}' の高さが 44px 未満です: {}",
+            tab.size().height
+        );
+        assert_within_window(&tab, 1280.0, 800.0, label);
+        let top = tab.absolute_position().y;
+        assert!(
+            top >= prev_bottom - 0.5,
+            "サイドバー項目 '{label}' が前の項目と重なっています: top={top}, prev_bottom={prev_bottom}"
+        );
+        prev_bottom = top + tab.size().height;
+    }
+
+    // 状態バーの「保存済み」は画面最下部（高さ 80px 未満の帯）に収まっていること
+    let saved_label = ElementQuery::from_root(&app)
+        .match_accessible_role(AccessibleRole::Text)
+        .match_accessible_label("保存済み")
+        .find_first()
+        .expect("状態バーの「保存済み」が見つかりません");
+    assert!(
+        saved_label.absolute_position().y >= 800.0 - 80.0,
+        "状態バーが縦に広がりすぎています: y={}",
+        saved_label.absolute_position().y
+    );
+
+    // カードを開くと通常幅では中央の一覧と右パネルが同時に表示される（SPEC §5.1）
+    let bridge = app.global::<Bridge>();
+    bridge.set_opened_card_title("歯医者の予約".into());
+    bridge.invoke_open_card(42);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    assert!(app.get_is_detail_open());
+    // 中央の案内文も消えずに見えたまま
+    let center_empty = ElementQuery::from_root(&app)
+        .match_accessible_role(AccessibleRole::Text)
+        .match_accessible_label("ここは空です。思いついたことを上の欄に書けます。")
+        .find_first()
+        .expect("通常幅では中央の一覧が見えたままであるべき");
+    // 右パネルのタイトルと［閉じる］ボタンが表示され、［一覧に戻る］は出ない
+    let detail_title = ElementQuery::from_root(&app)
+        .match_accessible_role(AccessibleRole::Text)
+        .match_accessible_label("歯医者の予約")
+        .find_first()
+        .expect("右パネルのカードタイトルが見つかりません");
+    assert!(
+        detail_title.absolute_position().x >= center_empty.absolute_position().x + 100.0,
+        "右パネルが中央の右側に配置されていません"
+    );
+    let close_btn =
+        find_single_by_role_and_label(&app, AccessibleRole::Button, "カードの中身を閉じる");
+    assert!(close_btn.size().height >= 44.0 && close_btn.size().width >= 44.0);
+    assert_within_window(&close_btn, 1280.0, 800.0, "カードの中身を閉じる");
+    assert!(
+        ElementQuery::from_root(&app)
+            .match_accessible_role(AccessibleRole::Button)
+            .match_accessible_label("一覧に戻る")
+            .find_first()
+            .is_none()
+    );
+
+    // ［閉じる］を押すと右パネルが閉じる
+    close_btn.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(!app.get_is_detail_open());
+}
+
+#[test]
+fn layout_switches_to_single_column_when_narrow_or_xlarge_font() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    bind_layout_callbacks(&app);
+
+    // 条件 1: 幅 1100px 未満（960×640・標準 16px）は狭い 1 列表示（SPEC §5.1）
+    app.window().set_size(PhysicalSize::new(960, 640));
+    let bridge = app.global::<Bridge>();
+    bridge.set_opened_card_title("買い物メモ".into());
+    bridge.invoke_open_card(7);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    assert!(app.get_is_narrow());
+    assert!(app.get_is_detail_open());
+    // 中央は右パネルに置き換わって非表示になる
+    assert!(
+        ElementQuery::from_root(&app)
+            .match_accessible_role(AccessibleRole::Text)
+            .match_accessible_label("ここは空です。思いついたことを上の欄に書けます。")
+            .find_first()
+            .is_none(),
+        "狭いときはカードを開くと中央が非表示になるべき"
+    );
+    // 上に「← 一覧に戻る」ボタンが出る
+    let back_btn = find_single_by_role_and_label(&app, AccessibleRole::Button, "一覧に戻る");
+    assert!(back_btn.size().height >= 44.0 && back_btn.size().width >= 44.0);
+    assert_within_window(&back_btn, 960.0, 640.0, "一覧に戻る");
+
+    // 押すとカードが閉じて中央の一覧に戻る
+    back_btn.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(!app.get_is_detail_open());
+    assert!(
+        ElementQuery::from_root(&app)
+            .match_accessible_role(AccessibleRole::Text)
+            .match_accessible_label("ここは空です。思いついたことを上の欄に書けます。")
+            .find_first()
+            .is_some()
+    );
+
+    // 条件 2: 幅 1280px でも文字サイズ「特大（22px）」以上は 1 列表示（SPEC §5.1）
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    app.global::<Theme>()
+        .set_font_size_kind(FontSizeKind::Large);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(!app.get_is_narrow());
+
+    app.global::<Theme>()
+        .set_font_size_kind(FontSizeKind::Xlarge);
+    bridge.invoke_open_card(8);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert!(app.get_is_narrow());
+    let back_btn_xlarge = find_single_by_role_and_label(&app, AccessibleRole::Button, "一覧に戻る");
+    assert_within_window(&back_btn_xlarge, 1280.0, 800.0, "一覧に戻る(特大)");
+}
+
+#[test]
+fn status_bar_and_min_size_max_font_keep_all_controls_accessible_and_in_bounds() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    bind_layout_callbacks(&app);
+    app.global::<Theme>().set_font_size_kind(FontSizeKind::Max);
+    app.window().set_size(PhysicalSize::new(960, 640));
+
+    // 状態バーにメッセージと［元に戻す］［閉じる］を表示した最大負荷状態
+    let bridge = app.global::<Bridge>();
+    bridge.set_status_message("「歯医者」をやることへ移しました".into());
+    bridge.set_status_can_undo(true);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    // サイドバー 9 項目＋状態バー 2 ボタンすべてが 960×640 の枠内・44px 以上・a11y 完備であること
+    for role in [AccessibleRole::Tab, AccessibleRole::Button] {
+        let controls = ElementQuery::from_root(&app)
+            .match_accessible_role(role)
+            .find_all();
+        assert!(!controls.is_empty());
+        for ctrl in controls {
+            let label = ctrl
+                .accessible_label()
+                .expect("操作要素に accessible-label がありません");
+            assert!(!label.is_empty(), "accessible-label が空です");
+            assert_eq!(ctrl.accessible_enabled(), Some(true));
+            assert!(
+                ctrl.size().width >= 44.0 && ctrl.size().height >= 44.0,
+                "操作要素 '{label}' が 44×44px 未満です: {:?}",
+                ctrl.size()
+            );
+            assert_within_window(&ctrl, 960.0, 640.0, &label);
+        }
+    }
+
+    // 状態バーの「保存済み」とメッセージも枠内
+    for text_label in [
+        "「歯医者」をやることへ移しました",
         "保存済み",
+        "ここは空です。思いついたことを上の欄に書けます。",
     ] {
         let elem = ElementQuery::from_root(&app)
-            .match_accessible_label(label)
+            .match_accessible_role(AccessibleRole::Text)
+            .match_accessible_label(text_label)
             .find_first()
-            .unwrap_or_else(|| panic!("要素 '{label}' が見つかりません"));
-        let pos = elem.absolute_position();
-        let size = elem.size();
-        assert!(size.width > 0.0 && size.height > 0.0);
-        assert!(
-            pos.x >= 0.0 && pos.x + size.width <= 960.0 + 1.0,
-            "要素 '{label}' が横方向にはみ出しています: x={}, width={}",
-            pos.x,
-            size.width
-        );
-        assert!(
-            pos.y >= 0.0 && pos.y + size.height <= 640.0 + 1.0,
-            "要素 '{label}' が縦方向にはみ出しています: y={}, height={}",
-            pos.y,
-            size.height
-        );
+            .unwrap_or_else(|| panic!("要素 '{text_label}' が見つかりません"));
+        assert_within_window(&elem, 960.0, 640.0, text_label);
     }
+
+    // ［閉じる］を押すとメッセージと［元に戻す］が消え、「保存済み」は残る（SPEC §6.5）
+    let dismiss_btn =
+        find_single_by_role_and_label(&app, AccessibleRole::Button, "メッセージを閉じる");
+    dismiss_btn.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert_eq!(bridge.get_status_message().as_str(), "");
+    assert!(!bridge.get_status_can_undo());
+    assert!(
+        ElementQuery::from_root(&app)
+            .match_accessible_role(AccessibleRole::Text)
+            .match_accessible_label("保存済み")
+            .find_first()
+            .is_some()
+    );
 }

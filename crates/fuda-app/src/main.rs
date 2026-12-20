@@ -33,6 +33,7 @@ fn main() -> anyhow::Result<()> {
     bridge::apply_appearance(&app, &settings);
     bridge::apply_current_view(&app, bridge::to_ui_view_kind(settings.resume_view));
     bridge::bind_appearance_callbacks(&app);
+    bridge::bind_layout_callbacks(&app);
 
     app.run()?;
     Ok(())
