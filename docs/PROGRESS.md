@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-4（`repo/` と `service.rs` の最初のもの・SPEC §8.5 不変条件テスト）完了。次は Phase 1-5（`command.rs`: 上の操作の `Command` とその逆の操作、Undo/Redo テスト）へ進む。
+Phase 1-5（`command.rs`: 全基本操作の `Command`・`undo`/`redo`・スナップショット復元・テスト）完了。次は Phase 1-6（`repo/settings.rs`: `settings` の読み書き［SPEC §8.4］）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-5（`crates/fuda-core/src/command.rs` を実装し、Phase 1-4 の各操作に対応する `Command` と逆操作［apply / undo］・スナップショット復元［移動時の繰り返し・知らせ・`focus.card_id` を含む］・テストを書く）を実施する。
+ROADMAP Phase 1-6（`crates/fuda-core/src/repo/settings.rs` に SPEC §8.4 の `settings` キー定義と型安全な読み書き・既定値・テストを実装し、`command.rs`/`service.rs` の `focus.card_id` 読み書きも共通化する）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-core/src/repo/` 配下に `boards.rs` / `cards.rs` / `steps.rs` / `recurrences.rs` / `reminders.rs` を実装し、`error.rs` に `NotFound`・`InvariantViolation` を追加した。
-- `crates/fuda-core/src/service.rs` に 1 操作 = 1 トランザクションの基本操作（`create_card`, `update_card_text`, `set_card_done`, `move_card`, `trash_card`, `restore_card_from_trash`, `archive_card`, `unarchive_card`, `reorder_cards`）と、SPEC §8.5 の不変条件 1〜4・7・8〜11・13・14 を検証する単体テスト 7 件を実装した。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` がすべて通ることを確認し、`docs/ROADMAP.md` の `1-4` を完了（`[x]`）にした。
+- `crates/fuda-core/src/command.rs` に `ActionResult<T>`, `CardSnapshot`, `CardTextState`, `FocusChange`, `CardPositionEntry`, `Command`（`undo` / `redo` / `try_merge_text_edit` / `label_ja`）を実装し、`service.rs` の全変更操作から `ActionResult<T>` を返す構成へ統一した。
+- `crates/fuda-core/src/repo/`（`cards.rs` / `steps.rs` / `recurrences.rs` / `reminders.rs`）に元 ID 保持の再挿入・スナップショット復元ヘルパーを追加した（`reminders` が無変化のときは書き換えず既存 `reminder_log` の CASCADE 削除を回避）。
+- `command.rs` に全操作の Undo / Redo（移動時の繰り返し・休み・知らせ復元、`focus.card_id` 復元、連続テキスト編集の結合、3 枚仕分けの連続 Undo 等）の単体テスト 7 件を追加し、`cargo fmt`・`cargo clippy -- -D warnings`・`cargo test --workspace` 全通過を確認して `docs/ROADMAP.md` の `1-5` を完了にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-5（`command.rs` と Undo / Redo 復元設計）:
+  - `service.rs` のすべての変更関数は `CoreResult<ActionResult<T>>`（`value` と `command` の組）を 1 トランザクションで返す設計に統一した（SPEC §9.2）。
+  - `CardSnapshot` は `Card` に加えて `steps`・`recurrence`・`recurrence_skips`・`reminders` を元 ID ごと保持し、場所移動やゴミ箱操作の Undo で消えた付帯データまで完全に復元できるようにした。また `repo::reminders::replace_all_for_card` は一覧に差分がない場合にテーブルを書き換えないことで、無関係な操作の Undo で既存 `reminder_log` が CASCADE 削除されるのを防ぐ。
+  - `Command::UpdateCardText` に `try_merge_text_edit` を用意し、Phase 1-11 / 1-12 で 300ms 自動保存中の連続入力を「1 欄に入ってから出るまで＝1 単位」（SPEC §6.4）へまとめられるようにした。
 
 - 2026-12-20 Phase 1-4（`repo/` と `service.rs` の基本設計）:
   - `reorder_cards` は `ReorderScope::Place` / `ReorderScope::BoardColumn` の全件指定だけでなく、「やること」のまとまり内など部分集合の ID 列も受け取れる設計とした。元の全体順で部分集合が占めていた位置へ新しい順序をはめ込み、入れ物全体の全アクティブカードへ重複のない `position`（`0..N`）を 1 トランザクションで振り直す（SPEC §8.5 #9）。

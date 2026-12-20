@@ -189,6 +189,42 @@ pub fn insert_card(conn: &Connection, card: &Card) -> CoreResult<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+/// 既存の ID を指定してカードを挿入する（Undo / Redo 復元用）。
+pub fn insert_card_with_id(conn: &Connection, card: &Card) -> CoreResult<()> {
+    conn.execute(
+        "INSERT INTO cards (
+            id, place, column_id, position, title, body, date, start_time, end_time,
+            location, done_at, color, pinned, search_text,
+            created_at, updated_at, archived_at, deleted_at
+         ) VALUES (
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+            ?10, ?11, ?12, ?13, ?14,
+            ?15, ?16, ?17, ?18
+         )",
+        params![
+            card.id,
+            card.place.as_str(),
+            card.column_id,
+            card.position,
+            card.title,
+            card.body,
+            card.date,
+            card.start_time,
+            card.end_time,
+            card.location,
+            card.done_at,
+            card.color.as_str(),
+            i64::from(card.pinned),
+            card.search_text,
+            card.created_at,
+            card.updated_at,
+            card.archived_at,
+            card.deleted_at,
+        ],
+    )?;
+    Ok(())
+}
+
 /// 既存カードの全列を更新する。
 pub fn update_card(conn: &Connection, card: &Card) -> CoreResult<usize> {
     let affected = conn.execute(

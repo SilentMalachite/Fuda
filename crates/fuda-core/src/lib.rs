@@ -4,6 +4,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod command;
 pub mod dates;
 pub mod db;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod model;
 pub mod repo;
 pub mod service;
 
+pub use command::{ActionResult, Command};
 pub use dates::{Clock, FixedClock, OffsetClock, SystemClock};
 
 pub use error::{CoreError, CoreResult};

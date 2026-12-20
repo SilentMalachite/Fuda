@@ -7,6 +7,10 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, Transaction};
 
+use crate::command::{
+    ActionResult, CardPositionEntry, CardSnapshot, CardTextState, Command, FocusChange,
+    read_focus_card_id,
+};
 use crate::dates::{Clock, parse_date_iso, parse_time_hhmm};
 use crate::error::{CoreError, CoreResult};
 use crate::model::{Card, CardColor, Place};
@@ -107,13 +111,16 @@ pub(crate) fn build_search_text(
         .collect()
 }
 
-/// `focus.card_id` が指定カードを指している場合に解除する（SPEC §8.5 #13）。
-fn clear_focus_if_matches(tx: &Transaction<'_>, card_id: i64) -> CoreResult<bool> {
-    let affected = tx.execute(
-        "DELETE FROM settings WHERE key = 'focus.card_id' AND value = ?1",
-        [card_id.to_string()],
-    )?;
-    Ok(affected > 0)
+/// `focus.card_id` が指定カードを指している場合に解除し、変化があれば [`FocusChange`] を返す（SPEC §8.5 #13）。
+fn clear_focus_if_matches(tx: &Transaction<'_>, card_id: i64) -> CoreResult<Option<FocusChange>> {
+    if read_focus_card_id(tx)? == Some(card_id) {
+        tx.execute("DELETE FROM settings WHERE key = 'focus.card_id'", [])?;
+        return Ok(Some(FocusChange {
+            before: Some(card_id),
+            after: None,
+        }));
+    }
+    Ok(None)
 }
 
 fn validate_card_fields_for_place(
@@ -181,7 +188,7 @@ pub fn create_card(
     conn: &mut Connection,
     clock: &dyn Clock,
     input: CreateCardInput,
-) -> CoreResult<Card> {
+) -> CoreResult<ActionResult<Card>> {
     validate_card_fields_for_place(
         input.place,
         input.date.as_deref(),
@@ -248,8 +255,18 @@ pub fn create_card(
 
     let id = repo::cards::insert_card(&tx, &card)?;
     card.id = id;
+    let snapshot = CardSnapshot {
+        card: card.clone(),
+        steps: Vec::new(),
+        recurrence: None,
+        recurrence_skips: Vec::new(),
+        reminders: Vec::new(),
+    };
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::CreateCard { snapshot },
+    })
 }
 
 /// カードのタイトルと本文を更新する（SPEC §8.5 #14）。
@@ -259,7 +276,7 @@ pub fn update_card_text(
     card_id: i64,
     title: String,
     body: String,
-) -> CoreResult<Card> {
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
@@ -268,15 +285,36 @@ pub fn update_card_text(
         id: card_id,
     })?;
 
+    let before = CardTextState {
+        title: card.title.clone(),
+        body: card.body.clone(),
+        search_text: card.search_text.clone(),
+        updated_at: card.updated_at,
+    };
+
     let step_texts = repo::steps::list_step_texts(&tx, card_id)?;
     card.title = title;
     card.body = body;
     card.search_text = build_search_text(&card.title, &card.body, &card.location, &step_texts);
     card.updated_at = now_ms;
 
+    let after = CardTextState {
+        title: card.title.clone(),
+        body: card.body.clone(),
+        search_text: card.search_text.clone(),
+        updated_at: card.updated_at,
+    };
+
     repo::cards::update_card(&tx, &card)?;
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::UpdateCardText {
+            card_id,
+            before,
+            after,
+        },
+    })
 }
 
 /// カードの「できた」状態を切り替える（SPEC §8.5 #2, #7, #13）。
@@ -288,14 +326,12 @@ pub fn set_card_done(
     clock: &dyn Clock,
     card_id: i64,
     done: bool,
-) -> CoreResult<Card> {
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
-    let mut card = repo::cards::get_card(&tx, card_id)?.ok_or(CoreError::NotFound {
-        entity: "カード",
-        id: card_id,
-    })?;
+    let before = CardSnapshot::capture(&tx, card_id)?;
+    let mut card = before.card.clone();
 
     if !card.place.supports_done() {
         return Err(CoreError::InvariantViolation(format!(
@@ -355,13 +391,22 @@ pub fn set_card_done(
     card.updated_at = now_ms;
     repo::cards::update_card(&tx, &card)?;
 
+    let mut focus = None;
     if card.is_done() {
         repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
-        clear_focus_if_matches(&tx, card.id)?;
+        focus = clear_focus_if_matches(&tx, card.id)?;
     }
 
+    let after = CardSnapshot::capture(&tx, card.id)?;
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::SetCardDone {
+            before,
+            after,
+            focus,
+        },
+    })
 }
 
 /// カードの場所またはボード列を移す（SPEC §8.5 #1, #2, #3, #4, #7, #8, #11, #13, #14）。
@@ -370,14 +415,12 @@ pub fn move_card(
     clock: &dyn Clock,
     card_id: i64,
     target: MoveTarget,
-) -> CoreResult<Card> {
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
-    let mut card = repo::cards::get_card(&tx, card_id)?.ok_or(CoreError::NotFound {
-        entity: "カード",
-        id: card_id,
-    })?;
+    let before = CardSnapshot::capture(&tx, card_id)?;
+    let mut card = before.card.clone();
 
     let prev_place = card.place;
     let prev_column_id = card.column_id;
@@ -487,9 +530,11 @@ pub fn move_card(
     }
 
     // 不変条件 #13: focus.card_id がやること/ボード以外へ移るか完了になったら解除
-    if !new_place.supports_done() || card.is_done() {
-        clear_focus_if_matches(&tx, card.id)?;
-    }
+    let focus = if !new_place.supports_done() || card.is_done() {
+        clear_focus_if_matches(&tx, card.id)?
+    } else {
+        None
+    };
 
     // 不変条件 #14: location が消えた可能性を踏まえて search_text を更新
     let step_texts = repo::steps::list_step_texts(&tx, card.id)?;
@@ -497,21 +542,31 @@ pub fn move_card(
     card.updated_at = now_ms;
 
     repo::cards::update_card(&tx, &card)?;
+    let after = CardSnapshot::capture(&tx, card.id)?;
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::MoveCard {
+            before,
+            after,
+            focus,
+        },
+    })
 }
 
 /// カードをゴミ箱へ入れる（SPEC §8.5 #7, #10, #13）。
 ///
 /// しまわれていたカードをゴミ箱へ入れる場合は `archived_at` を消す。
-pub fn trash_card(conn: &mut Connection, clock: &dyn Clock, card_id: i64) -> CoreResult<Card> {
+pub fn trash_card(
+    conn: &mut Connection,
+    clock: &dyn Clock,
+    card_id: i64,
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
-    let mut card = repo::cards::get_card(&tx, card_id)?.ok_or(CoreError::NotFound {
-        entity: "カード",
-        id: card_id,
-    })?;
+    let before = CardSnapshot::capture(&tx, card_id)?;
+    let mut card = before.card.clone();
 
     card.archived_at = None;
     card.deleted_at = Some(card.deleted_at.unwrap_or(now_ms));
@@ -519,10 +574,18 @@ pub fn trash_card(conn: &mut Connection, clock: &dyn Clock, card_id: i64) -> Cor
 
     repo::cards::update_card(&tx, &card)?;
     repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
-    clear_focus_if_matches(&tx, card.id)?;
+    let focus = clear_focus_if_matches(&tx, card.id)?;
+    let after = CardSnapshot::capture(&tx, card.id)?;
 
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::TrashCard {
+            before,
+            after,
+            focus,
+        },
+    })
 }
 
 /// ゴミ箱からカードを元の場所へ戻す（SPEC §8.5 #10）。
@@ -530,14 +593,12 @@ pub fn restore_card_from_trash(
     conn: &mut Connection,
     clock: &dyn Clock,
     card_id: i64,
-) -> CoreResult<Card> {
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
-    let mut card = repo::cards::get_card(&tx, card_id)?.ok_or(CoreError::NotFound {
-        entity: "カード",
-        id: card_id,
-    })?;
+    let before = CardSnapshot::capture(&tx, card_id)?;
+    let mut card = before.card.clone();
 
     if !card.is_deleted() {
         return Err(CoreError::InvariantViolation(
@@ -549,19 +610,25 @@ pub fn restore_card_from_trash(
     card.updated_at = now_ms;
 
     repo::cards::update_card(&tx, &card)?;
+    let after = CardSnapshot::capture(&tx, card.id)?;
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::RestoreCardFromTrash { before, after },
+    })
 }
 
 /// カードをしまう（SPEC §8.5 #7, #10, #13）。
-pub fn archive_card(conn: &mut Connection, clock: &dyn Clock, card_id: i64) -> CoreResult<Card> {
+pub fn archive_card(
+    conn: &mut Connection,
+    clock: &dyn Clock,
+    card_id: i64,
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
-    let mut card = repo::cards::get_card(&tx, card_id)?.ok_or(CoreError::NotFound {
-        entity: "カード",
-        id: card_id,
-    })?;
+    let before = CardSnapshot::capture(&tx, card_id)?;
+    let mut card = before.card.clone();
 
     if card.is_deleted() {
         return Err(CoreError::InvariantViolation(
@@ -574,21 +641,31 @@ pub fn archive_card(conn: &mut Connection, clock: &dyn Clock, card_id: i64) -> C
 
     repo::cards::update_card(&tx, &card)?;
     repo::reminders::clear_active_logs_by_card(&tx, card.id)?;
-    clear_focus_if_matches(&tx, card.id)?;
+    let focus = clear_focus_if_matches(&tx, card.id)?;
+    let after = CardSnapshot::capture(&tx, card.id)?;
 
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::ArchiveCard {
+            before,
+            after,
+            focus,
+        },
+    })
 }
 
 /// しまったカードを元の場所へ戻す（SPEC §8.5 #10）。
-pub fn unarchive_card(conn: &mut Connection, clock: &dyn Clock, card_id: i64) -> CoreResult<Card> {
+pub fn unarchive_card(
+    conn: &mut Connection,
+    clock: &dyn Clock,
+    card_id: i64,
+) -> CoreResult<ActionResult<Card>> {
     let now_ms = clock.now_utc_ms();
     let tx = conn.transaction()?;
 
-    let mut card = repo::cards::get_card(&tx, card_id)?.ok_or(CoreError::NotFound {
-        entity: "カード",
-        id: card_id,
-    })?;
+    let before = CardSnapshot::capture(&tx, card_id)?;
+    let mut card = before.card.clone();
 
     if !card.is_archived() {
         return Err(CoreError::InvariantViolation(
@@ -600,8 +677,12 @@ pub fn unarchive_card(conn: &mut Connection, clock: &dyn Clock, card_id: i64) ->
     card.updated_at = now_ms;
 
     repo::cards::update_card(&tx, &card)?;
+    let after = CardSnapshot::capture(&tx, card.id)?;
     tx.commit()?;
-    Ok(card)
+    Ok(ActionResult {
+        value: card,
+        command: Command::UnarchiveCard { before, after },
+    })
 }
 
 /// 入れ物内のカード順序を 1 トランザクションで `0, 1, 2, ...` に振り直す（SPEC §8.5 #9）。
@@ -614,7 +695,7 @@ pub fn reorder_cards(
     clock: &dyn Clock,
     scope: ReorderScope,
     ordered_card_ids: &[i64],
-) -> CoreResult<Vec<Card>> {
+) -> CoreResult<ActionResult<Vec<Card>>> {
     if matches!(scope, ReorderScope::Place(Place::Board)) {
         return Err(CoreError::InvalidValue {
             field: "scope",
@@ -667,12 +748,27 @@ pub fn reorder_cards(
         }
     }
 
+    let before_entries: Vec<CardPositionEntry> = active_cards
+        .iter()
+        .map(|c| CardPositionEntry {
+            card_id: c.id,
+            position: c.position,
+            updated_at: c.updated_at,
+        })
+        .collect();
+
+    let mut after_entries = Vec::with_capacity(final_ids.len());
     for (idx, &card_id) in final_ids.iter().enumerate() {
         let pos = i64::try_from(idx).map_err(|_| CoreError::InvalidValue {
             field: "position",
             reason: "カード件数が position の範囲を超えています".to_owned(),
         })?;
         repo::cards::update_position(&tx, card_id, pos, now_ms)?;
+        after_entries.push(CardPositionEntry {
+            card_id,
+            position: pos,
+            updated_at: now_ms,
+        });
     }
 
     let updated = match scope {
@@ -681,7 +777,13 @@ pub fn reorder_cards(
     };
 
     tx.commit()?;
-    Ok(updated)
+    Ok(ActionResult {
+        value: updated,
+        command: Command::ReorderCards {
+            before: before_entries,
+            after: after_entries,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -723,12 +825,15 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Board, "ボードカード"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(board_card.place, Place::Board);
         assert_eq!(board_card.column_id, Some(todo_col));
 
         // ボード以外へ移すと column_id は必ず None
-        let moved = move_card(&mut conn, &clock, board_card.id, MoveTarget::Inbox).unwrap();
+        let moved = move_card(&mut conn, &clock, board_card.id, MoveTarget::Inbox)
+            .unwrap()
+            .value;
         assert_eq!(moved.place, Place::Inbox);
         assert_eq!(moved.column_id, None);
     }
@@ -744,9 +849,12 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Tasks, "書類を出す"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         clock.advance_minutes(5);
-        let done_task = set_card_done(&mut conn, &clock, task.id, true).unwrap();
+        let done_task = set_card_done(&mut conn, &clock, task.id, true)
+            .unwrap()
+            .value;
         assert!(done_task.is_done());
 
         let on_board = move_card(
@@ -757,7 +865,8 @@ mod tests {
                 board_id: Some(board_id),
             },
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(on_board.place, Place::Board);
         assert_eq!(on_board.column_id, Some(done_col));
         assert_eq!(on_board.done_at, done_task.done_at);
@@ -771,30 +880,41 @@ mod tests {
                 column_id: doing_col,
             },
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(moved_out.column_id, Some(doing_col));
         assert!(!moved_out.is_done());
 
         // ボードの通常列 → set_card_done(true) でできた列へ移り done_at が付く
         clock.advance_minutes(10);
-        let redone = set_card_done(&mut conn, &clock, moved_out.id, true).unwrap();
+        let redone = set_card_done(&mut conn, &clock, moved_out.id, true)
+            .unwrap()
+            .value;
         assert_eq!(redone.column_id, Some(done_col));
         assert!(redone.is_done());
 
         // ボードのできた列 → set_card_done(false) で最左の非できた列へ戻り done_at が消える
-        let undone_board = set_card_done(&mut conn, &clock, redone.id, false).unwrap();
+        let undone_board = set_card_done(&mut conn, &clock, redone.id, false)
+            .unwrap()
+            .value;
         assert_eq!(undone_board.column_id, Some(todo_col));
         assert!(!undone_board.is_done());
 
         // 再度できた列へ移してからやることへ移すと done_at を保つ
-        let redone = set_card_done(&mut conn, &clock, undone_board.id, true).unwrap();
-        let back_to_tasks = move_card(&mut conn, &clock, redone.id, MoveTarget::Tasks).unwrap();
+        let redone = set_card_done(&mut conn, &clock, undone_board.id, true)
+            .unwrap()
+            .value;
+        let back_to_tasks = move_card(&mut conn, &clock, redone.id, MoveTarget::Tasks)
+            .unwrap()
+            .value;
         assert_eq!(back_to_tasks.place, Place::Tasks);
         assert_eq!(back_to_tasks.column_id, None);
         assert_eq!(back_to_tasks.done_at, redone.done_at);
 
         // やること（できた） → 予定・メモ・とりあえず へ移すと done_at は消える
-        let to_notes = move_card(&mut conn, &clock, back_to_tasks.id, MoveTarget::Notes).unwrap();
+        let to_notes = move_card(&mut conn, &clock, back_to_tasks.id, MoveTarget::Notes)
+            .unwrap()
+            .value;
         assert!(!to_notes.is_done());
         assert!(set_card_done(&mut conn, &clock, to_notes.id, true).is_err());
 
@@ -804,14 +924,16 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Tasks, "未完了タスク"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         let open_on_board = move_card(
             &mut conn,
             &clock,
             open_task.id,
             MoveTarget::Board { board_id: None },
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(open_on_board.column_id, Some(todo_col));
         assert!(!open_on_board.is_done());
 
@@ -835,8 +957,11 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Tasks, "完了2"),
         )
-        .unwrap();
-        let done_task2 = set_card_done(&mut conn, &clock, task2.id, true).unwrap();
+        .unwrap()
+        .value;
+        let done_task2 = set_card_done(&mut conn, &clock, task2.id, true)
+            .unwrap()
+            .value;
         let moved_no_done = move_card(
             &mut conn,
             &clock,
@@ -845,7 +970,8 @@ mod tests {
                 board_id: Some(no_done_board),
             },
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(moved_no_done.column_id, Some(no_done_col));
         assert!(!moved_no_done.is_done());
     }
@@ -860,7 +986,7 @@ mod tests {
         input.start_time = Some("10:00".to_owned());
         input.end_time = Some("11:00".to_owned());
         input.location = "○○歯科".to_owned();
-        let event = create_card(&mut conn, &clock, input).unwrap();
+        let event = create_card(&mut conn, &clock, input).unwrap().value;
 
         conn.execute(
             "INSERT INTO recurrences (card_id, freq, interval, weekdays) VALUES (?1, 'weekly', 1, '5')",
@@ -875,7 +1001,9 @@ mod tests {
         .unwrap();
 
         // 予定 → やること: end_time / location / recurrence は消え、date / start_time / reminder は残る
-        let as_task = move_card(&mut conn, &clock, event.id, MoveTarget::Tasks).unwrap();
+        let as_task = move_card(&mut conn, &clock, event.id, MoveTarget::Tasks)
+            .unwrap()
+            .value;
         assert_eq!(as_task.date.as_deref(), Some("2026-11-20"));
         assert_eq!(as_task.start_time.as_deref(), Some("10:00"));
         assert_eq!(as_task.end_time, None);
@@ -893,7 +1021,9 @@ mod tests {
         );
 
         // やること → とりあえず: date / start_time / reminder もすべて消える
-        let as_inbox = move_card(&mut conn, &clock, as_task.id, MoveTarget::Inbox).unwrap();
+        let as_inbox = move_card(&mut conn, &clock, as_task.id, MoveTarget::Inbox)
+            .unwrap()
+            .value;
         assert_eq!(as_inbox.date, None);
         assert_eq!(as_inbox.start_time, None);
         assert!(
@@ -905,9 +1035,11 @@ mod tests {
         // メモの pinned=true → とりあえず へ移すと pinned=false（不変条件 #11）
         let mut note_input = CreateCardInput::new(Place::Notes, "固定メモ");
         note_input.pinned = true;
-        let note = create_card(&mut conn, &clock, note_input).unwrap();
+        let note = create_card(&mut conn, &clock, note_input).unwrap().value;
         assert!(note.pinned);
-        let moved_note = move_card(&mut conn, &clock, note.id, MoveTarget::Inbox).unwrap();
+        let moved_note = move_card(&mut conn, &clock, note.id, MoveTarget::Inbox)
+            .unwrap()
+            .value;
         assert!(!moved_note.pinned);
     }
 
@@ -919,19 +1051,22 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Inbox, "1枚目"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         let c2 = create_card(
             &mut conn,
             &clock,
             CreateCardInput::new(Place::Inbox, "2枚目"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         let c3 = create_card(
             &mut conn,
             &clock,
             CreateCardInput::new(Place::Inbox, "3枚目"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
 
         assert_eq!(c1.position, 0);
         assert_eq!(c2.position, -1);
@@ -947,7 +1082,8 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Notes, "メモ1"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(note.position, 0);
     }
 
@@ -959,7 +1095,7 @@ mod tests {
         let mut mk = |title: &str, date: Option<&str>| {
             let mut input = CreateCardInput::new(Place::Tasks, title);
             input.date = date.map(str::to_owned);
-            create_card(&mut conn, &clock, input).unwrap()
+            create_card(&mut conn, &clock, input).unwrap().value
         };
         // 先頭挿入されるため逆順で作ると初期順は A, B, C, D, E になる
         let e = mk("E_今日", Some("2026-11-19"));
@@ -976,7 +1112,8 @@ mod tests {
             ReorderScope::Place(Place::Tasks),
             &[e.id, a.id, c.id],
         )
-        .unwrap();
+        .unwrap()
+        .value;
 
         // 他のまとまり（B, D）の位置を保ちつつ、tasks 全体で 0..5 が重複なく振られる
         let titles: Vec<&str> = reordered.iter().map(|card| card.title.as_str()).collect();
@@ -994,7 +1131,8 @@ mod tests {
             ReorderScope::Place(Place::Tasks),
             &[a.id, b.id, c.id, d.id, e.id],
         )
-        .unwrap();
+        .unwrap()
+        .value;
         let full_ids: Vec<i64> = full.iter().map(|card| card.id).collect();
         assert_eq!(full_ids, vec![a.id, b.id, c.id, d.id, e.id]);
 
@@ -1002,15 +1140,20 @@ mod tests {
         assert!(reorder_cards(&mut conn, &clock, ReorderScope::Place(Place::Board), &[],).is_err());
         // ボード列内の並べ替えも 0..N で確定する
         let (_board_id, todo_col, _doing_col, _done_col) = default_board_columns(&conn);
-        let b1 = create_card(&mut conn, &clock, CreateCardInput::new(Place::Board, "B1")).unwrap();
-        let b2 = create_card(&mut conn, &clock, CreateCardInput::new(Place::Board, "B2")).unwrap();
+        let b1 = create_card(&mut conn, &clock, CreateCardInput::new(Place::Board, "B1"))
+            .unwrap()
+            .value;
+        let b2 = create_card(&mut conn, &clock, CreateCardInput::new(Place::Board, "B2"))
+            .unwrap()
+            .value;
         let reordered_col = reorder_cards(
             &mut conn,
             &clock,
             ReorderScope::BoardColumn(todo_col),
             &[b1.id, b2.id],
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(
             reordered_col
                 .iter()
@@ -1033,7 +1176,8 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Inbox, "別場所"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert!(
             reorder_cards(
                 &mut conn,
@@ -1053,11 +1197,12 @@ mod tests {
             &clock,
             CreateCardInput::new(Place::Notes, "大事なメモ"),
         )
-        .unwrap();
+        .unwrap()
+        .value;
 
         // ゴミ箱へ入れると通常一覧から消え、ゴミ箱一覧にだけ出る
         clock.advance_minutes(1);
-        let trashed = trash_card(&mut conn, &clock, card.id).unwrap();
+        let trashed = trash_card(&mut conn, &clock, card.id).unwrap().value;
         assert!(trashed.is_deleted());
         assert!(!trashed.is_archived());
         assert!(
@@ -1069,7 +1214,9 @@ mod tests {
 
         // ゴミ箱から戻すと元の場所に戻る
         clock.advance_minutes(1);
-        let restored = restore_card_from_trash(&mut conn, &clock, card.id).unwrap();
+        let restored = restore_card_from_trash(&mut conn, &clock, card.id)
+            .unwrap()
+            .value;
         assert!(restored.is_active());
         assert_eq!(restored.place, Place::Notes);
         assert_eq!(
@@ -1082,12 +1229,12 @@ mod tests {
 
         // しまったカードをゴミ箱へ入れると archived_at が消える（SPEC §8.5 #10）
         clock.advance_minutes(1);
-        let archived = archive_card(&mut conn, &clock, card.id).unwrap();
+        let archived = archive_card(&mut conn, &clock, card.id).unwrap().value;
         assert!(archived.is_archived());
         assert_eq!(repo::cards::list_archived(&conn).unwrap().len(), 1);
 
         clock.advance_minutes(1);
-        let trashed_from_archive = trash_card(&mut conn, &clock, card.id).unwrap();
+        let trashed_from_archive = trash_card(&mut conn, &clock, card.id).unwrap().value;
         assert!(trashed_from_archive.is_deleted());
         assert!(!trashed_from_archive.is_archived());
         assert!(repo::cards::list_archived(&conn).unwrap().is_empty());
@@ -1100,7 +1247,7 @@ mod tests {
         let mut input = CreateCardInput::new(Place::Tasks, "カタカナ予定");
         input.date = Some("2026-11-19".to_owned());
         input.start_time = Some("15:00".to_owned());
-        let card = create_card(&mut conn, &clock, input).unwrap();
+        let card = create_card(&mut conn, &clock, input).unwrap().value;
         assert!(card.search_text.contains("かたかな予定"));
 
         // テキスト更新で search_text が更新される（ステップ文字列も含む）
@@ -1118,7 +1265,8 @@ mod tests {
             "テストタイトル".to_owned(),
             "本文メモ".to_owned(),
         )
-        .unwrap();
+        .unwrap()
+        .value;
         assert_eq!(edited.title, "テストタイトル");
         assert_eq!(edited.body, "本文メモ");
         assert!(edited.search_text.contains("てすとたいとる"));

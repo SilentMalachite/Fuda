@@ -1,6 +1,6 @@
 //! `reminders` および `reminder_log` テーブルの読み書き。
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{Reminder, ReminderKind};
@@ -81,4 +81,48 @@ pub fn clear_active_logs_by_card(conn: &Connection, card_id: i64) -> CoreResult<
         [card_id],
     )?;
     Ok(affected)
+}
+
+/// 指定カードの知らせ一覧をスナップショットどおりに置き換える（Undo / Redo 復元用）。
+///
+/// 現在の知らせ一覧と完全に一致している場合はテーブルを書き換えず、`reminder_log` の
+/// 既存履歴を無駄に CASCADE 削除しない。
+pub fn replace_all_for_card(
+    conn: &Connection,
+    card_id: i64,
+    reminders: &[Reminder],
+) -> CoreResult<()> {
+    let current = list_by_card(conn, card_id)?;
+    if current == reminders {
+        return Ok(());
+    }
+    delete_all_by_card(conn, card_id)?;
+    for reminder in reminders {
+        reminder.kind.validate()?;
+        let (minutes_before, day_offset, at_time) = match &reminder.kind {
+            ReminderKind::BeforeStart { minutes_before } => {
+                (Some(i64::from(*minutes_before)), None, None)
+            }
+            ReminderKind::DayTime {
+                day_offset,
+                at_time,
+            } => (None, Some(i64::from(*day_offset)), Some(at_time.as_str())),
+        };
+        conn.execute(
+            "INSERT INTO reminders (
+                id, card_id, kind, minutes_before, day_offset, at_time, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                reminder.id,
+                reminder.card_id,
+                reminder.kind.as_kind_str(),
+                minutes_before,
+                day_offset,
+                at_time,
+                reminder.created_at,
+                reminder.updated_at,
+            ],
+        )?;
+    }
+    Ok(())
 }

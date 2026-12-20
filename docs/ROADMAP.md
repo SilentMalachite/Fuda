@@ -65,7 +65,7 @@
 - [x] 1-2 `db.rs`: 接続、PRAGMA、マイグレーション `0001_init.sql`（§8.3。予定・繰り返し・知らせのテーブルも最初から入れる）。最初の起動でボードと列を作る。（C-4 の `is_done_column` 部分ユニーク制約・列／ボード削除ルール・最後の 1 ボード削除不可を SPEC §5.6/§8.3/§8.5 に反映したうえで、`crates/fuda-core/src/migrations/0001_init.sql` と `db.rs`、単体テスト 5 件を実装済み）
 - [x] 1-3 `dates.rs`: `Clock` トレイト。「今日」「明日」「11月25日（水）」の表示の言葉（§6.6）。（`chrono` 0.4.45 を `fuda-core` へ追加し、`Clock` / `SystemClock` / `FixedClock` / `OffsetClock`、厳密 ISO 日付・時刻パース、`format_date_relative` / `format_date_absolute` / `format_day_in_month` / `format_date_range` / `format_when_text` / `next_monday` / `week_start_date` と単体テスト 5 件を実装済み）
 - [x] 1-4 `repo/` と `service.rs` の最初のもの: カードを作る、文字を変える、場所を移す、ゴミ箱へ入れる／戻す、並べ替え。§8.5 の 1〜4、8〜10 のテスト。（`repo/{boards,cards,steps,recurrences,reminders}.rs` と `service.rs` の基本操作群［`create_card`, `update_card_text`, `set_card_done`, `move_card`, `trash_card`, `restore_card_from_trash`, `archive_card`, `unarchive_card`, `reorder_cards`］および SPEC §8.5 不変条件 1〜4・7・8〜11・13・14 を検証する単体テスト 7 件を実装済み）
-- [ ] 1-5 `command.rs`: 上の操作の Command と、その逆の操作。テスト。
+- [x] 1-5 `command.rs`: 上の操作の Command と、その逆の操作。テスト。（`command.rs` に `ActionResult<T>`, `CardSnapshot`, `CardTextState`, `FocusChange`, `CardPositionEntry`, `Command`［`undo` / `redo` / `try_merge_text_edit` / `label_ja`］を実装し、`service.rs` の全変更関数を `ActionResult<T>` 返却へ統一、`repo/` のスナップショット復元ヘルパーと Undo/Redo 単体テスト 7 件を追加済み）
 - [ ] 1-6 `repo/settings.rs`: settings の読み書き（§8.4）。
 
 ### app
