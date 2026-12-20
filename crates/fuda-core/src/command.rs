@@ -6,7 +6,7 @@
 use rusqlite::{Connection, Transaction, params};
 
 use crate::error::{CoreError, CoreResult};
-use crate::model::{Card, Recurrence, RecurrenceSkip, Reminder, Step};
+use crate::model::{Card, Recurrence, RecurrenceSkip, Reminder, ReminderLog, Step};
 use crate::repo;
 
 /// `service` 層の変更操作が返す結果（変更後の値 + 元に戻す用の [`Command`]）。
@@ -97,6 +97,9 @@ pub enum Command {
         before: CardSnapshot,
         after: CardSnapshot,
         focus: Option<FocusChange>,
+        removed_logs: Vec<ReminderLog>,
+        /// 知らせを残して繰り返しを外した日。Redo 時にも同じ境界でログを片付ける。
+        recurrence_removed_on: Option<String>,
     },
     /// カードをゴミ箱へ入れる。
     TrashCard {
@@ -173,6 +176,7 @@ impl Command {
         let tx = conn.transaction()?;
         match self {
             Self::CreateCard { snapshot } => {
+                crate::service::clear_focus_if_matches(&tx, snapshot.card.id)?;
                 repo::cards::delete_card_permanently(&tx, snapshot.card.id)?;
             }
             Self::UpdateCardText {
@@ -185,6 +189,9 @@ impl Command {
             | Self::TrashCard { before, focus, .. }
             | Self::ArchiveCard { before, focus, .. } => {
                 restore_card_snapshot(&tx, before)?;
+                if let Self::MoveCard { removed_logs, .. } = self {
+                    repo::reminders::restore_missing_logs(&tx, removed_logs)?;
+                }
                 if let Some(fc) = focus {
                     repo::settings::set_focus_card_id(&tx, fc.before)?;
                 }
@@ -215,6 +222,13 @@ impl Command {
             | Self::TrashCard { after, focus, .. }
             | Self::ArchiveCard { after, focus, .. } => {
                 restore_card_snapshot(&tx, after)?;
+                if let Self::MoveCard {
+                    recurrence_removed_on: Some(today),
+                    ..
+                } = self
+                {
+                    repo::reminders::take_logs_for_move(&tx, after.card.id, Some(today))?;
+                }
                 if let Some(fc) = focus {
                     repo::settings::set_focus_card_id(&tx, fc.after)?;
                 }
@@ -334,6 +348,24 @@ mod tests {
             repo::cards::get_card(&conn, card_id).unwrap().unwrap(),
             res.value
         );
+    }
+
+    #[test]
+    fn undo_creation_clears_only_the_deleted_cards_focus() {
+        let (mut conn, clock) = setup();
+        let task = service::create_card(&mut conn, &clock, CreateCardInput::new(Place::Tasks, "A"))
+            .unwrap();
+        repo::settings::set_focus_card_id(&conn, Some(task.value.id)).unwrap();
+        let other =
+            service::create_card(&mut conn, &clock, CreateCardInput::new(Place::Tasks, "B"))
+                .unwrap();
+        other.command.undo(&mut conn).unwrap();
+        assert_eq!(
+            repo::settings::get_focus_card_id(&conn).unwrap(),
+            Some(task.value.id)
+        );
+        task.command.undo(&mut conn).unwrap();
+        assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
     }
 
     #[test]
@@ -472,6 +504,69 @@ mod tests {
 
         moved_focus.command.redo(&mut conn).unwrap();
         assert_eq!(repo::settings::get_focus_card_id(&conn).unwrap(), None);
+    }
+
+    #[test]
+    fn moving_recurring_event_cleans_logs_and_undo_restores_only_missing_rows() {
+        let (mut conn, clock) = setup();
+        let mut input = CreateCardInput::new(Place::Events, "毎朝");
+        input.date = Some("2026-11-16".into());
+        input.start_time = Some("08:00".into());
+        let id = service::create_card(&mut conn, &clock, input)
+            .unwrap()
+            .value
+            .id;
+        conn.execute(
+            "INSERT INTO recurrences (card_id, freq) VALUES (?1, 'daily')",
+            [id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reminders (card_id, kind, minutes_before, created_at, updated_at)
+             VALUES (?1, 'before_start', 0, 1, 1)",
+            [id],
+        )
+        .unwrap();
+        let rem_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO reminder_log (reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at)
+             VALUES (?1, '2026-11-16', '2026-11-16 08:00', 'done', NULL, 1),
+                    (?1, '2026-11-17', '2026-11-17 08:00', 'showing', NULL, 1),
+                    (?1, '2026-11-18', '2026-11-18 08:00', 'again', '2026-11-19 09:05', 1),
+                    (?1, '2026-11-19', '2026-11-19 08:00', 'done', NULL, 1)", [rem_id],
+        ).unwrap();
+        let logs = |conn: &Connection| {
+            conn.prepare("SELECT occurrence_date, state FROM reminder_log WHERE reminder_id = ?1 ORDER BY occurrence_date")
+                .unwrap().query_map([rem_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        let original = logs(&conn);
+        let move_task = service::move_card(&mut conn, &clock, id, MoveTarget::Tasks).unwrap();
+        assert_eq!(logs(&conn), original[..1]);
+        move_task.command.undo(&mut conn).unwrap();
+        assert_eq!(logs(&conn), original);
+        move_task.command.redo(&mut conn).unwrap();
+        assert_eq!(logs(&conn), original[..1]);
+        move_task.command.undo(&mut conn).unwrap();
+
+        let move_note = service::move_card(&mut conn, &clock, id, MoveTarget::Notes).unwrap();
+        assert!(logs(&conn).is_empty());
+        move_note.command.undo(&mut conn).unwrap();
+        assert_eq!(logs(&conn), original);
+
+        // 無関係な操作の後で行った「わかった」を Undo で巻き戻さない。
+        let edit = service::archive_card(&mut conn, &clock, id).unwrap();
+        let back = service::unarchive_card(&mut conn, &clock, id).unwrap();
+        conn.execute(
+            "INSERT INTO reminder_log (reminder_id, occurrence_date, fire_at, state, updated_at)
+             VALUES (?1, '2026-11-17', '2026-11-17 08:00', 'done', 2)",
+            [rem_id],
+        )
+        .unwrap();
+        let acknowledged = logs(&conn);
+        back.command.undo(&mut conn).unwrap();
+        edit.command.undo(&mut conn).unwrap();
+        assert_eq!(logs(&conn), acknowledged);
     }
 
     #[test]

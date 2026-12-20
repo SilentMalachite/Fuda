@@ -224,7 +224,9 @@ pub fn bind_window_close_save(
 ) {
     let weak = app.as_weak();
     app.window().on_close_requested(move || {
-        autosave.finish_editing_session();
+        if !autosave.finish_editing_session() {
+            return CloseRequestResponse::KeepWindowShown;
+        }
         if let Some(window) = weak.upgrade()
             && let Err(err) = save_current_window_bounds(&window, &conn.borrow())
         {

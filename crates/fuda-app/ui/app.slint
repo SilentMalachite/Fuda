@@ -27,6 +27,12 @@ export component AppWindow inherits Window {
         root-focus.focus();
     }
 
+    // 画面切替でフォーカス中の設定項目が消える前に、キーの受け取り先を戻す。
+    function navigate(view: ViewKind) {
+        root-focus.focus();
+        Bridge.select-view(view);
+    }
+
     // `is-narrow` が `root.width` を参照するため、ルートコンテナの座標・寸法を明示して
     // レイアウト最小幅→Window幅のバインディングループを断つ（最小寸法は Window の min-width/min-height で保証）
     root-focus := FocusScope {
@@ -40,28 +46,28 @@ export component AppWindow inherits Window {
         // 1 文字だけのショートカットは作らない（修飾キー必須）
         capture-key-pressed(event) => {
             if (!event.modifiers.alt) {
-                if ((Bridge.is-macos && event.modifiers.meta && !event.modifiers.control)
-                    || (!Bridge.is-macos && event.modifiers.control && !event.modifiers.meta)) {
+                // Slint は macOS の ⌘ を control、物理 Control を meta として渡す。
+                if (event.modifiers.control && !event.modifiers.meta) {
                     // 1〜5: 5 つの場所へ移動（Shift なし）
                     if (!event.modifiers.shift) {
                         if (event.text == "1") {
-                            Bridge.select-view(ViewKind.inbox);
+                            root.navigate(ViewKind.inbox);
                             return EventResult.accept;
                         }
                         if (event.text == "2") {
-                            Bridge.select-view(ViewKind.tasks);
+                            root.navigate(ViewKind.tasks);
                             return EventResult.accept;
                         }
                         if (event.text == "3") {
-                            Bridge.select-view(ViewKind.events);
+                            root.navigate(ViewKind.events);
                             return EventResult.accept;
                         }
                         if (event.text == "4") {
-                            Bridge.select-view(ViewKind.notes);
+                            root.navigate(ViewKind.notes);
                             return EventResult.accept;
                         }
                         if (event.text == "5") {
-                            Bridge.select-view(ViewKind.board);
+                            root.navigate(ViewKind.board);
                             return EventResult.accept;
                         }
                     }

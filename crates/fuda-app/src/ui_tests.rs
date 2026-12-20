@@ -708,22 +708,22 @@ fn shortcuts_ctrl_or_cmd_1_to_5_and_escape_follow_spec_6_1() {
     dispatch_modified_key(app.window(), Key::Meta, "3");
     assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
 
-    // macOS モード: ⌘ (Meta)+1〜5 で 5 つの場所へ移動
+    // macOS モード: ⌘ (Slint の Control)+1〜5 で 5 つの場所へ移動
     bridge.set_is_macos(true);
     for (digit, expected_view, expected_title) in shortcut_targets {
-        dispatch_modified_key(app.window(), Key::Meta, digit);
+        dispatch_modified_key(app.window(), Key::Control, digit);
         assert_eq!(bridge.get_current_view(), expected_view);
         assert_eq!(bridge.get_current_view_title().as_str(), expected_title);
     }
     // macOS で Ctrl+3 を押しても反応しない
-    dispatch_modified_key(app.window(), Key::Control, "3");
+    dispatch_modified_key(app.window(), Key::Meta, "3");
     assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
 
     // 狭い 1 列表示でカードが開いているときに ⌘+3 を押すと、カードが閉じて「予定」の見出しが出る
     bridge.invoke_open_card(99);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert!(app.get_is_narrow() && app.get_is_detail_open());
-    dispatch_modified_key(app.window(), Key::Meta, "3");
+    dispatch_modified_key(app.window(), Key::Control, "3");
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert_eq!(bridge.get_current_view(), ViewKind::Events);
     assert!(!app.get_is_detail_open());
@@ -855,7 +855,7 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
 
     // 4. macOS: ⌘+Z / ⌘+Shift+Z が効き、⌘+Y は反応しない
     bridge.set_is_macos(true);
-    dispatch_modified_key(app.window(), Key::Meta, "z");
+    dispatch_modified_key(app.window(), Key::Control, "z");
     assert_eq!(
         cards::get_card(&conn.borrow(), card_id)
             .unwrap()
@@ -863,7 +863,7 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
             .title,
         "買い物"
     );
-    dispatch_modified_key(app.window(), Key::Meta, "y");
+    dispatch_modified_key(app.window(), Key::Control, "y");
     assert_eq!(
         cards::get_card(&conn.borrow(), card_id)
             .unwrap()
@@ -871,7 +871,7 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
             .title,
         "買い物"
     );
-    dispatch_modified_shift_key(app.window(), Key::Meta, "z");
+    dispatch_modified_shift_key(app.window(), Key::Control, "z");
     assert_eq!(
         cards::get_card(&conn.borrow(), card_id)
             .unwrap()
@@ -882,7 +882,7 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
 
     // 5. 文字入力欄で編集中（text-input-editing == true）は ⌘+Z がアプリ履歴を動かさない（SPEC §6.1）
     bridge.set_text_input_editing(true);
-    dispatch_modified_key(app.window(), Key::Meta, "z");
+    dispatch_modified_key(app.window(), Key::Control, "z");
     assert_eq!(
         cards::get_card(&conn.borrow(), card_id)
             .unwrap()
@@ -1174,4 +1174,173 @@ fn settings_appearance_stays_accessible_and_in_bounds_at_min_size_and_max_font()
     dispatch_key_tap(app.window(), Key::Return);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Kurai);
+}
+
+#[test]
+fn failed_autosave_blocks_switch_history_and_close_until_draft_is_saved() {
+    use slint::platform::WindowEventDispatchResult;
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    bind_history_callbacks(
+        &app,
+        rt.conn.clone(),
+        rt.history.clone(),
+        rt.autosave.clone(),
+    );
+    resume::bind_window_close_save(&app, rt.conn.clone(), rt.autosave.clone());
+    let create = |title| {
+        service::create_card(
+            &mut rt.conn.borrow_mut(),
+            rt.clock.as_ref(),
+            CreateCardInput::new(Place::Inbox, title),
+        )
+        .unwrap()
+        .value
+        .id
+    };
+    let a = create("A");
+    let b = create("B");
+    let bridge = app.global::<Bridge>();
+    bridge.invoke_open_card(a as i32);
+    assert!(rt.autosave.schedule_card_text_edit(a, "途中", ""));
+    assert!(rt.autosave.flush_pending());
+    assert!(
+        rt.autosave
+            .schedule_card_text_edit(a, "最後の入力", "下書き")
+    );
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+
+    assert!(!rt.autosave.schedule_card_text_edit(b, "Bの入力", ""));
+    bridge.invoke_open_card(b as i32);
+    bridge.invoke_close_card();
+    bridge.invoke_select_view(ViewKind::Notes);
+    bridge.invoke_undo();
+    bridge.invoke_redo();
+    let close = || {
+        app.window()
+            .dispatch_event_with_result(WindowEvent::CloseRequested)
+            .unwrap()
+    };
+    assert_eq!(close(), WindowEventDispatchResult::Rejected);
+    assert_eq!(bridge.get_current_view(), ViewKind::Inbox);
+    assert_eq!(bridge.get_opened_card_id(), a as i32);
+    assert_eq!(bridge.get_save_status_text(), "未保存");
+    assert!(rt.autosave.has_pending());
+    assert_eq!(rt.history.borrow().undo_len(), 0);
+
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", false)
+        .unwrap();
+    assert_eq!(close(), WindowEventDispatchResult::Accepted);
+    assert!(!rt.autosave.has_active_session());
+    assert!(bridge.get_status_message().is_empty());
+    assert_eq!(bridge.get_save_status_text(), "保存済み");
+    let card = |id| cards::get_card(&rt.conn.borrow(), id).unwrap().unwrap();
+    assert_eq!(card(a).title, "最後の入力");
+    assert_eq!(card(a).body, "下書き");
+    assert_eq!(card(b).title, "B");
+    assert_eq!(rt.history.borrow().undo_len(), 1);
+    rt.history
+        .borrow_mut()
+        .undo(&mut rt.conn.borrow_mut())
+        .unwrap();
+    assert_eq!(card(a).title, "A");
+}
+
+#[test]
+fn appearance_save_failure_keeps_previous_settings_and_clears_on_retry() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    let bridge = app.global::<Bridge>();
+    let theme = app.global::<Theme>();
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+    bridge.invoke_set_theme(ThemeKind::Kurai);
+    bridge.invoke_set_font_size(FontSizeKind::Max);
+    bridge.invoke_set_reduce_motion(false);
+    assert_eq!(theme.get_kind(), ThemeKind::Yasashii);
+    assert_eq!(theme.get_font_size_kind(), FontSizeKind::Standard);
+    assert!(theme.get_reduce_motion());
+    assert!(bridge.get_status_message().contains("保存できませんでした"));
+    assert_ne!(bridge.get_save_status_text(), "保存済み");
+    rt.conn
+        .borrow()
+        .pragma_update(None, "query_only", false)
+        .unwrap();
+    bridge.invoke_set_theme(ThemeKind::Kurai);
+    assert_eq!(theme.get_kind(), ThemeKind::Kurai);
+    assert_eq!(
+        settings::get_theme(&rt.conn.borrow()).unwrap(),
+        CoreThemeKind::Kurai
+    );
+    assert!(bridge.get_status_message().is_empty());
+    assert_eq!(bridge.get_save_status_text(), "保存済み");
+}
+
+#[test]
+fn settings_reflow_preserves_focus_and_shortcuts_after_leaving_settings() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    apply_current_view(&app, ViewKind::Settings);
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    let tick = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    tick();
+    let max = find_single_by_role_and_label(
+        &app,
+        AccessibleRole::RadioButton,
+        "文字の大きさ：最大（26px）",
+    );
+    max.mock_single_click(PointerEventButton::Left);
+    tick();
+    assert_eq!(
+        app.global::<Theme>().get_font_size_kind(),
+        FontSizeKind::Max
+    );
+    assert_eq!(max.accessible_checked(), Some(true));
+    // Tab を挟まず連続して切り替える。設定画面の破棄後もキーを受け取る。
+    for (key, view) in [("2", ViewKind::Tasks), ("3", ViewKind::Events)] {
+        dispatch_modified_key(app.window(), Key::Control, key);
+        tick();
+        assert_eq!(app.global::<Bridge>().get_current_view(), view);
+    }
+}
+
+#[test]
+fn reduced_motion_reveals_focused_choice_without_intermediate_frames() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().unwrap();
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    apply_current_view(&app, ViewKind::Settings);
+    app.window().set_size(PhysicalSize::new(960, 640));
+    let bridge = app.global::<Bridge>();
+    bridge.invoke_set_font_size(FontSizeKind::Max);
+    bridge.invoke_set_reduce_motion(false);
+    bridge.invoke_set_reduce_motion(true);
+    let tick = |ms| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+    tick(1);
+    let choice = find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "配色：はっきり");
+    choice.mock_single_click(PointerEventButton::Left);
+    tick(1);
+    let start = choice.absolute_position().y;
+    dispatch_key_tap(app.window(), Key::Tab);
+    tick(1);
+    let first = choice.absolute_position().y;
+    tick(300);
+    assert!(first < start, "下の行までスクロールしていません");
+    assert_eq!(first, choice.absolute_position().y);
 }

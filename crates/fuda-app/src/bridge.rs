@@ -8,6 +8,7 @@ use fuda_core::{
     AppSettings, CardColor, Command, Connection, FontSize, Place, ResumeView,
     ThemeKind as CoreThemeKind,
 };
+use i_slint_core::{MotionPreference, with_existing_context};
 use slint::ComponentHandle;
 
 use crate::autosave::AutosaveController;
@@ -185,22 +186,92 @@ pub fn apply_current_view(app: &AppWindow, view: ViewKind) {
     }
 }
 
+// Slint 1.19 の標準 ScrollView は Theme の duration とは別に、この設定を参照する。
+// 「オフ」に戻すときも OS が指定した動きの抑制は解除しない。
+fn apply_scroll_motion(reduce: bool, system: MotionPreference) {
+    let _ = with_existing_context(|ctx| {
+        ctx.set_motion_preference(if reduce {
+            MotionPreference::Reduced
+        } else {
+            system
+        });
+    });
+}
+
+const APPEARANCE_ERROR: &str = "設定を保存できませんでした。もう一度ためしてください。";
+
+/// 保存できた設定だけを画面に反映する。入力中の下書きの「未保存」は維持する。
+fn finish_appearance_save(
+    window: &AppWindow,
+    result: fuda_core::CoreResult<()>,
+    apply: impl FnOnce(),
+) {
+    let bridge = window.global::<Bridge>();
+    if let Err(err) = result {
+        eprintln!("エラー: 見た目の保存: {err}");
+        bridge.set_status_message(APPEARANCE_ERROR.into());
+        bridge.set_status_can_undo(false);
+        if bridge.get_save_status_text() == crate::autosave::LABEL_SAVED {
+            bridge.set_save_status_text("".into());
+        }
+        return;
+    }
+    apply();
+    if bridge.get_status_message() == APPEARANCE_ERROR {
+        bridge.set_status_message("".into());
+    }
+    restore_saved_label(&bridge);
+}
+
+fn restore_saved_label(bridge: &Bridge<'_>) {
+    if bridge.get_save_status_text().is_empty() {
+        bridge.set_save_status_text(crate::autosave::LABEL_SAVED.into());
+    }
+}
+
 /// 見た目変更コールバックを `global Theme` と DB（`settings`）へ接続する（SPEC §5.12, §6.4）
 ///
 /// 変更すると即座に画面全体へ反映し DB へ永続化する。設定変更は元に戻す履歴へ積まない。
 pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
     let bridge = app.global::<Bridge>();
 
+    let system_motion = Rc::new(std::cell::Cell::new(
+        with_existing_context(|ctx| ctx.motion_preference()).unwrap_or_default(),
+    ));
+    apply_scroll_motion(
+        app.global::<Theme>().get_reduce_motion(),
+        system_motion.get(),
+    );
+
+    // Windows の winit はウィンドウのフォーカス変更ごとに OS 設定を再読込する。
+    // その直後、次のイベントを処理する前に fuda の設定を重ねる。
+    #[cfg(target_os = "windows")]
+    {
+        use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+        let weak = app.as_weak();
+        let system = Rc::clone(&system_motion);
+        let mut refresh = false;
+        app.window().on_winit_window_event(move |_, event| {
+            if refresh && let Some(window) = weak.upgrade() {
+                if let Ok(pref) = with_existing_context(|ctx| ctx.motion_preference()) {
+                    system.set(pref);
+                }
+                apply_scroll_motion(window.global::<Theme>().get_reduce_motion(), system.get());
+            }
+            refresh = matches!(event, winit::event::WindowEvent::Focused(_));
+            EventResult::Propagate
+        });
+    }
+
     {
         let weak = app.as_weak();
         let conn = Rc::clone(&conn);
         bridge.on_set_theme(move |kind| {
             if let Some(window) = weak.upgrade() {
-                window.global::<Theme>().set_kind(kind);
                 let save_result = settings::set_theme(&conn.borrow(), from_ui_theme_kind(kind));
-                if let Err(err) = save_result {
-                    report_save_error(&window, "配色の保存", &err.into());
-                }
+                finish_appearance_save(&window, save_result, || {
+                    window.global::<Theme>().set_kind(kind);
+                });
             }
         });
     }
@@ -210,12 +281,11 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
         let conn = Rc::clone(&conn);
         bridge.on_set_font_size(move |size| {
             if let Some(window) = weak.upgrade() {
-                window.global::<Theme>().set_font_size_kind(size);
                 let save_result =
                     settings::set_font_size(&conn.borrow(), from_ui_font_size_kind(size));
-                if let Err(err) = save_result {
-                    report_save_error(&window, "文字の大きさの保存", &err.into());
-                }
+                finish_appearance_save(&window, save_result, || {
+                    window.global::<Theme>().set_font_size_kind(size);
+                });
             }
         });
     }
@@ -224,11 +294,11 @@ pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>)
         let weak = app.as_weak();
         bridge.on_set_reduce_motion(move |reduce| {
             if let Some(window) = weak.upgrade() {
-                window.global::<Theme>().set_reduce_motion(reduce);
                 let save_result = settings::set_reduce_motion(&conn.borrow(), reduce);
-                if let Err(err) = save_result {
-                    report_save_error(&window, "動きを減らす設定の保存", &err.into());
-                }
+                finish_appearance_save(&window, save_result, || {
+                    window.global::<Theme>().set_reduce_motion(reduce);
+                    apply_scroll_motion(reduce, system_motion.get());
+                });
             }
         });
     }
@@ -251,7 +321,9 @@ pub fn bind_navigation_callbacks(
     let bridge = app.global::<Bridge>();
     let weak = app.as_weak();
     bridge.on_select_view(move |view| {
-        autosave.finish_editing_session();
+        if !autosave.finish_editing_session() {
+            return;
+        }
         if let Some(window) = weak.upgrade() {
             apply_current_view(&window, view);
             // 狭い 1 列表示でカードが開いていた場合は、移った先の画面見出しが見えるよう閉じる
@@ -295,7 +367,9 @@ pub fn bind_layout_callbacks(
         let conn = Rc::clone(&conn);
         let autosave = Rc::clone(&autosave);
         bridge.on_open_card(move |card_id| {
-            autosave.finish_editing_session();
+            if !autosave.finish_editing_session() {
+                return;
+            }
             if let Some(window) = weak.upgrade() {
                 let (fetched_title, save_result) = {
                     let db = conn.borrow();
@@ -324,7 +398,9 @@ pub fn bind_layout_callbacks(
         let conn = Rc::clone(&conn);
         let autosave = Rc::clone(&autosave);
         bridge.on_close_card(move || {
-            autosave.finish_editing_session();
+            if !autosave.finish_editing_session() {
+                return;
+            }
             if let Some(window) = weak.upgrade() {
                 let b = window.global::<Bridge>();
                 b.set_opened_card_id(-1);
@@ -349,6 +425,7 @@ pub fn bind_layout_callbacks(
                 let b = window.global::<Bridge>();
                 b.set_status_message("".into());
                 b.set_status_can_undo(false);
+                restore_saved_label(&b);
             }
         });
     }
@@ -411,7 +488,9 @@ pub fn bind_history_callbacks(
         let history = Rc::clone(&history);
         let autosave = Rc::clone(&autosave);
         bridge.on_undo(move || {
-            autosave.finish_editing_session();
+            if !autosave.finish_editing_session() {
+                return;
+            }
             let Some(window) = weak.upgrade() else {
                 return;
             };
@@ -446,7 +525,9 @@ pub fn bind_history_callbacks(
         let history = Rc::clone(&history);
         let autosave = Rc::clone(&autosave);
         bridge.on_redo(move || {
-            autosave.finish_editing_session();
+            if !autosave.finish_editing_session() {
+                return;
+            }
             let Some(window) = weak.upgrade() else {
                 return;
             };

@@ -3,7 +3,7 @@
 use rusqlite::{Connection, params};
 
 use crate::error::{CoreError, CoreResult};
-use crate::model::{Reminder, ReminderKind};
+use crate::model::{Reminder, ReminderKind, ReminderLog};
 
 /// 指定カードに付いた知らせ一覧を取得する。
 pub fn list_by_card(conn: &Connection, card_id: i64) -> CoreResult<Vec<Reminder>> {
@@ -81,6 +81,56 @@ pub fn clear_active_logs_by_card(conn: &Connection, card_id: i64) -> CoreResult<
         [card_id],
     )?;
     Ok(affected)
+}
+
+/// 移動で失われる記録だけを取り出す。繰り返し解除時は過去の確認済みを残し、
+/// 知らせ自体を外すとき（today が None）は CASCADE で消える全件を退避する。
+pub(crate) fn take_logs_for_move(
+    conn: &Connection,
+    card_id: i64,
+    today: Option<&str>,
+) -> CoreResult<Vec<ReminderLog>> {
+    let mut stmt = conn.prepare(
+        "DELETE FROM reminder_log
+         WHERE reminder_id IN (SELECT id FROM reminders WHERE card_id = ?1)
+           AND (?2 IS NULL OR occurrence_date >= ?2 OR state IN ('showing', 'again'))
+         RETURNING id, reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at",
+    )?;
+    let mut rows = stmt.query(params![card_id, today])?;
+    let mut logs = Vec::new();
+    while let Some(row) = rows.next()? {
+        logs.push(ReminderLog {
+            id: row.get(0)?,
+            reminder_id: row.get(1)?,
+            occurrence_date: row.get(2)?,
+            fire_at: row.get(3)?,
+            state: row.get::<_, String>(4)?.parse()?,
+            show_again_at: row.get(5)?,
+            updated_at: row.get(6)?,
+        });
+    }
+    Ok(logs)
+}
+
+/// ログ ID は別の知らせに再利用され得る。回をキーにし、移動後に記録された状態を優先する。
+pub(crate) fn restore_missing_logs(conn: &Connection, logs: &[ReminderLog]) -> CoreResult<()> {
+    for log in logs {
+        conn.execute(
+            "INSERT INTO reminder_log
+                (reminder_id, occurrence_date, fire_at, state, show_again_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(reminder_id, occurrence_date) DO NOTHING",
+            params![
+                log.reminder_id,
+                log.occurrence_date,
+                log.fire_at,
+                log.state.as_str(),
+                log.show_again_at,
+                log.updated_at,
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 /// 指定カードの知らせ一覧をスナップショットどおりに置き換える（Undo / Redo 復元用）。

@@ -28,6 +28,8 @@ pub const LABEL_SAVED: &str = "保存済み";
 /// 保存に 1 秒以上かかったときだけの表示
 pub const LABEL_SAVING: &str = "保存中…";
 
+const SAVE_ERROR: &str = "保存できませんでした。もう一度ためしてください。";
+
 /// まだ DB へ書き込んでいない保留中のカード本文・タイトル編集
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingCardTextEdit {
@@ -74,12 +76,14 @@ impl AutosaveController {
     /// カードのタイトル・本文の編集を受け付け、300ms 後に DB へ自動保存するよう予約する。
     ///
     /// 別カードの未保存編集や未確定セッションが残っていれば先に確定させてから予約する。
+    /// 切替前の保存が失敗したときは元の下書きを保ち、新しい編集を受け付けない。
+    #[must_use]
     pub fn schedule_card_text_edit(
         self: &Rc<Self>,
         card_id: i64,
         title: impl Into<String>,
         body: impl Into<String>,
-    ) {
+    ) -> bool {
         let switched_card = {
             let st = self.state.borrow();
             let pending_other = st.pending.as_ref().is_some_and(|p| p.card_id != card_id);
@@ -89,8 +93,8 @@ impl AutosaveController {
             };
             pending_other || session_other
         };
-        if switched_card {
-            self.finish_editing_session();
+        if switched_card && !self.finish_editing_session() {
+            return false;
         }
 
         {
@@ -110,6 +114,7 @@ impl AutosaveController {
                     controller.flush_pending();
                 }
             });
+        true
     }
 
     /// 保留中の入力があればタイマーを止めて即座に DB へ保存し、セッション内コマンドへ集約する。
@@ -148,7 +153,12 @@ impl AutosaveController {
                 }
                 if let Some(window) = self.app_weak.upgrade() {
                     // 1 秒以上かかった場合でも完了後は必ず「保存済み」へ戻す
-                    if elapsed >= SAVING_INDICATOR_THRESHOLD {
+                    let b = window.global::<Bridge>();
+                    if b.get_status_message() == SAVE_ERROR {
+                        b.set_status_message("".into());
+                    }
+                    if elapsed >= SAVING_INDICATOR_THRESHOLD || b.get_save_status_text() == "未保存"
+                    {
                         apply_save_status_text(&window, LABEL_SAVED);
                     }
                 }
@@ -165,7 +175,8 @@ impl AutosaveController {
                 eprintln!("エラー: 自動保存に失敗しました: {err}");
                 if let Some(window) = self.app_weak.upgrade() {
                     let b = window.global::<Bridge>();
-                    b.set_status_message("保存できませんでした。もう一度ためしてください。".into());
+                    b.set_status_message(SAVE_ERROR.into());
+                    apply_save_status_text(&window, "未保存");
                     b.set_status_can_undo(false);
                 }
                 false
@@ -177,15 +188,19 @@ impl AutosaveController {
     ///
     /// 保留中の入力を即座に DB へ書き込んだうえで、セッション開始前から実質的な変化があった場合のみ
     /// ちょうど 1 単位の [`Command`] として [`History`] へ積む（SPEC §6.4）。
-    pub fn finish_editing_session(&self) {
-        self.flush_pending();
+    /// 保存に失敗したら下書きと確定前の履歴を両方残し、呼び出し側に操作中止を求める。
+    #[must_use]
+    pub fn finish_editing_session(&self) -> bool {
+        if self.has_pending() && !self.flush_pending() {
+            return false;
+        }
 
         let Some(command) = self.state.borrow_mut().session_command.take() else {
-            return;
+            return true;
         };
 
         if !has_meaningful_text_change(&command) {
-            return;
+            return true;
         }
 
         let (can_undo, can_redo) = {
@@ -200,6 +215,7 @@ impl AutosaveController {
             b.set_status_can_redo(can_redo);
             apply_save_status_text(&window, LABEL_SAVED);
         }
+        true
     }
 
     /// 未保存の下書きがタイマー待ち中か
@@ -316,7 +332,7 @@ mod tests {
         assert_eq!(bridge.get_save_status_text().as_str(), LABEL_SAVED);
 
         // 1 回目入力: 200ms 時点ではまだ DB へ書かれず、状態バーも「保存済み」のまま
-        autosave.schedule_card_text_edit(card.id, "途中のメモ", "1行目");
+        assert!(autosave.schedule_card_text_edit(card.id, "途中のメモ", "1行目"));
         assert!(autosave.has_pending());
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(200));
         assert_eq!(
@@ -329,7 +345,7 @@ mod tests {
         assert_eq!(bridge.get_save_status_text().as_str(), LABEL_SAVED);
 
         // 2 回目入力（デバウンス延長）: さらに 200ms ではまだ未保存、残り 100ms で保存発火
-        autosave.schedule_card_text_edit(card.id, "書き換えたメモ", "1行目\n2行目");
+        assert!(autosave.schedule_card_text_edit(card.id, "書き換えたメモ", "1行目\n2行目"));
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(200));
         assert!(autosave.has_pending());
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
@@ -344,7 +360,7 @@ mod tests {
         assert_eq!(history.borrow().undo_len(), 0);
 
         // 同じ欄でさらに追加入力 → 300ms で DB 保存
-        autosave.schedule_card_text_edit(card.id, "最終メモ", "1行目\n2行目\n3行目");
+        assert!(autosave.schedule_card_text_edit(card.id, "最終メモ", "1行目\n2行目\n3行目"));
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
         assert_eq!(
             cards::get_card(&conn.borrow(), card.id)
@@ -355,7 +371,7 @@ mod tests {
         );
 
         // 欄から出ると、連続自動保存がちょうど 1 単位として履歴へ積まれる
-        autosave.finish_editing_session();
+        assert!(autosave.finish_editing_session());
         assert!(!autosave.has_active_session());
         assert_eq!(history.borrow().undo_len(), 1);
         assert!(bridge.get_status_can_undo());
@@ -392,9 +408,9 @@ mod tests {
         .value;
 
         // 300ms 経つ前に別カードへ移ると、カード 1 が即フラッシュ＆履歴確定される
-        autosave.schedule_card_text_edit(card1.id, "カード1・編集中", "下書き");
+        assert!(autosave.schedule_card_text_edit(card1.id, "カード1・編集中", "下書き"));
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
-        autosave.schedule_card_text_edit(card2.id, "カード2・編集中", "");
+        assert!(autosave.schedule_card_text_edit(card2.id, "カード2・編集中", ""));
 
         assert_eq!(
             cards::get_card(&conn.borrow(), card1.id)
@@ -406,7 +422,7 @@ mod tests {
         assert_eq!(history.borrow().undo_len(), 1);
 
         // 終了時フラッシュでも 300ms 未満のカード 2 が確実に保存される（SPEC §10.2）
-        autosave.finish_editing_session();
+        assert!(autosave.finish_editing_session());
         assert_eq!(
             cards::get_card(&conn.borrow(), card2.id)
                 .unwrap()
@@ -434,12 +450,12 @@ mod tests {
         .unwrap()
         .value;
 
-        autosave.schedule_card_text_edit(card.id, "一時変更", "");
+        assert!(autosave.schedule_card_text_edit(card.id, "一時変更", ""));
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
-        autosave.schedule_card_text_edit(card.id, "元の文字", "");
+        assert!(autosave.schedule_card_text_edit(card.id, "元の文字", ""));
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
 
-        autosave.finish_editing_session();
+        assert!(autosave.finish_editing_session());
         assert_eq!(history.borrow().undo_len(), 0);
     }
 

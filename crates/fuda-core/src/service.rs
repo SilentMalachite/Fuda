@@ -111,7 +111,10 @@ pub(crate) fn build_search_text(
 }
 
 /// `focus.card_id` が指定カードを指している場合に解除し、変化があれば [`FocusChange`] を返す（SPEC §8.5 #13）。
-fn clear_focus_if_matches(tx: &Transaction<'_>, card_id: i64) -> CoreResult<Option<FocusChange>> {
+pub(crate) fn clear_focus_if_matches(
+    tx: &Transaction<'_>,
+    card_id: i64,
+) -> CoreResult<Option<FocusChange>> {
     if repo::settings::get_focus_card_id(tx)? == Some(card_id) {
         repo::settings::set_focus_card_id(tx, None)?;
         return Ok(Some(FocusChange {
@@ -506,6 +509,17 @@ pub fn move_card(
     card.column_id = new_column_id;
     card.done_at = new_done_at;
 
+    // 知らせを外す前にログを退避する。繰り返しだけが外れる場合も §8.5 #7 を適用する。
+    let recurrence_removed_on = (before.recurrence.is_some()
+        && !new_place.supports_event_fields()
+        && new_place.supports_reminder())
+    .then(|| clock.today_str());
+    let removed_logs = if !new_place.supports_reminder() || recurrence_removed_on.is_some() {
+        repo::reminders::take_logs_for_move(&tx, card.id, recurrence_removed_on.as_deref())?
+    } else {
+        Vec::new()
+    };
+
     // 不変条件 #4: 移動先で使えない値は残さない
     if !new_place.supports_event_fields() {
         card.end_time = None;
@@ -549,6 +563,8 @@ pub fn move_card(
             before,
             after,
             focus,
+            removed_logs,
+            recurrence_removed_on,
         },
     })
 }
@@ -605,6 +621,7 @@ pub fn restore_card_from_trash(
         ));
     }
 
+    card.position = repo::cards::position_for_restore(&tx, &card)?;
     card.deleted_at = None;
     card.updated_at = now_ms;
 
@@ -672,6 +689,7 @@ pub fn unarchive_card(
         ));
     }
 
+    card.position = repo::cards::position_for_restore(&tx, &card)?;
     card.archived_at = None;
     card.updated_at = now_ms;
 
@@ -1186,6 +1204,46 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn restore_reuses_free_positions_and_avoids_collisions_with_active_cards() {
+        for place in [Place::Tasks, Place::Board] {
+            let (mut conn, clock) = setup();
+            let a = create_card(&mut conn, &clock, CreateCardInput::new(place, "A"))
+                .unwrap()
+                .value;
+            archive_card(&mut conn, &clock, a.id).unwrap();
+            let b = create_card(&mut conn, &clock, CreateCardInput::new(place, "B"))
+                .unwrap()
+                .value;
+            let restored = unarchive_card(&mut conn, &clock, a.id).unwrap();
+            assert_eq!(restored.value.position, b.position - 1);
+            restored.command.undo(&mut conn).unwrap();
+            assert_eq!(
+                repo::cards::get_card(&conn, a.id)
+                    .unwrap()
+                    .unwrap()
+                    .position,
+                a.position
+            );
+            restored.command.redo(&mut conn).unwrap();
+
+            trash_card(&mut conn, &clock, a.id).unwrap();
+            let c = create_card(&mut conn, &clock, CreateCardInput::new(place, "C"))
+                .unwrap()
+                .value;
+            let back = restore_card_from_trash(&mut conn, &clock, a.id)
+                .unwrap()
+                .value;
+            assert_eq!(back.position, c.position - 1);
+            // 先頭以外の空いた位置はそのまま使う。
+            trash_card(&mut conn, &clock, b.id).unwrap();
+            let unchanged = restore_card_from_trash(&mut conn, &clock, b.id)
+                .unwrap()
+                .value;
+            assert_eq!(unchanged.position, b.position);
+        }
     }
 
     #[test]

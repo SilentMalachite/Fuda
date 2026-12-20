@@ -1370,6 +1370,7 @@ dependencies = [
  "anyhow",
  "fuda-core",
  "i-slint-backend-testing",
+ "i-slint-core",
  "slint",
  "slint-build",
 ]

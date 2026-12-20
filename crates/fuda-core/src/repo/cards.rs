@@ -154,6 +154,26 @@ pub fn next_top_position_for_column(conn: &Connection, column_id: i64) -> CoreRe
     Ok(min_pos.map_or(0, |min| min - 1))
 }
 
+/// しまった間やゴミ箱にある間に元の位置が使われた場合だけ、同じ入れ物の先頭へ戻す。
+pub(crate) fn position_for_restore(conn: &Connection, card: &Card) -> CoreResult<i64> {
+    let occupied: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM cards
+            WHERE place = ?1 AND column_id IS ?2 AND position = ?3
+              AND deleted_at IS NULL AND archived_at IS NULL
+        )",
+        params![card.place.as_str(), card.column_id, card.position],
+        |row| row.get(0),
+    )?;
+    if !occupied {
+        return Ok(card.position);
+    }
+    match card.column_id {
+        Some(column_id) => next_top_position_for_column(conn, column_id),
+        None => next_top_position_for_place(conn, card.place),
+    }
+}
+
 /// 新しいカードを挿入し、採番された ID を返す。
 pub fn insert_card(conn: &Connection, card: &Card) -> CoreResult<i64> {
     conn.execute(

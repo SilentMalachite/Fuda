@@ -62,9 +62,13 @@ fn main() -> anyhow::Result<()> {
     );
     resume::bind_window_close_save(&app, Rc::clone(&conn), Rc::clone(&autosave));
 
-    app.run()?;
-
-    autosave.finish_editing_session();
+    // 閉じる要求を経由せずイベントループが終了した場合も、下書きを残して再試行できるようにする。
+    loop {
+        app.run()?;
+        if autosave.finish_editing_session() {
+            break;
+        }
+    }
     if let Err(err) = resume::save_current_window_bounds(&app, &conn.borrow()) {
         eprintln!("警告: 終了後のウィンドウ寸法の保存に失敗しました: {err}");
     }

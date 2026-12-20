@@ -7,7 +7,7 @@
 
 ## いまの状態（1行）
 
-Phase 1（1-1〜1-13）完了。設定画面の「見た目」（文字の大きさ・配色・動きを減らす）と DB 永続化・再起動復元まで実装・実機 MCP 検証を終え、Phase 1 完了条件をすべて満たした。次は Phase 2-1（書く欄の部品）へ進む。
+Phase 1（1-1〜1-13）とレビュー指摘9件の修正が完了。次は Phase 2-1（書く欄の部品）。
 
 ## 次にやること（1つだけ）
 
@@ -15,11 +15,16 @@ ROADMAP Phase 2-1（書く欄の部品: Enter で追加、カーソルは残る�
 
 ## 最後にやったこと
 
-- 共通選択部品 `crates/fuda-app/ui/components/choice_button.slint`（`FocusScope` 自作・44px 以上・3px フォーカス枠・`border-control`・太字＋下部アクセント下線の非色覚区別・`radio-button` a11y 契約・Enter/Space 対応）と設定画面 `crates/fuda-app/ui/views/settings_view.slint`（SPEC §5.12「見た目」3 項目: 文字の大きさ 4 択・配色 3 択・動きを減らす 2 択、「適用」ボタンなし、`ScrollView` 対応＋幅狭／特大以上での 2×2 折り返し）を実装し、`ui/app.slint`・`ui/theme.slint` へ組み込んだ。
-- `crates/fuda-app/src/bridge.rs` の `bind_appearance_callbacks` と `src/main.rs` を拡張し、見た目設定変更時に `Theme` 即時反映＋`fuda_core::repo::settings` への DB 永続化（SPEC §6.4 どおり元に戻す履歴には積まない）を接続、`src/fonts.rs` の `.ttf` 埋め込み禁止検査および `src/ui_tests.rs` の設定・スクロール・キーボード・再起動復元テスト 2 件を追加した。
-- `cargo fmt --all`・`cargo clippy --workspace --all-targets -- -D warnings`（警告 0）・`cargo test --workspace`（全 138 件）通過と、隔離 `FUDA_DATA_DIR` での実プロセス 2 回起動＋Slint MCP による 3 配色・最大 26px スクリーンショット・a11y・再起動復元を確認し、`docs/ROADMAP.md` の `1-13` を完了（`[x]`）にした。
+- 自動保存失敗時は下書きと編集履歴を保持し、カード・画面切替、Undo/Redo、ウィンドウを閉じる操作を中止する。見た目は DB 保存成功後に反映し、再試行が成功したら設定のエラー表示を消す。
+- Slint の修飾キー判定、文字サイズ変更時のフォーカス、設定画面のスクロールを修正。カード復元時の並び順、繰り返し解除時の知らせの記録、移動の Undo による記録復元、作成の Undo による「いまの1つ」の解除も修正した。
+- 回帰テスト7件を追加し、既存のショートカットテストを修正。ワークスペース全145件成功、Clippy 警告なし。macOS の隔離環境で Slint MCP を使い、設定の標準・最大の画面、9項目の読み上げ名、文字サイズ変更後の連続画面切替を確認した。キーは Slint イベントで検証。物理キーボードと Windows 実機は未確認。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1 レビュー修正
+  - Phase 2 で入力欄を接続するときは、`schedule_card_text_edit` と `finish_editing_session` が `false` を返したら編集の切替を中止する。DB が書き込み可能になったら、同じ操作で保存を再試行できる。
+  - 文字サイズの選択肢は `FlexboxLayout` で同じボタンを再配置する。標準 `ScrollView` のスクロールにも「動きを減らす」を適用するため、Slint の既存依存 `i-slint-core = "=1.19.0"` を直接参照する。Slint 更新時は `MotionPreference` の扱いも確認する。
+  - しまったカード・ゴミ箱のカードは元の位置が埋まっているときだけ同じ場所・列の先頭に戻す。移動で消える知らせの記録を退避し、Undo 時は同じ回に新しい記録があればそちらを優先する。
 
 - 2026-12-20 Phase 1-13（設定画面の「見た目」UI と共通 `ChoiceButton` 設計）:
   - 排他選択ボタンを `ui/components/choice_button.slint` として共通化し、`accessible-role: radio-button`・`accessible-enabled`・`accessible-checkable`・`accessible-checked`・`accessible-action-default`・Enter/Space キー操作・太字＋下部アクセント下線（3px フォーカス枠内側配置）を標準化した（Phase 2 以降の日付 3 択・設定の他項目でも再利用する）。
@@ -42,7 +47,7 @@ ROADMAP Phase 2-1（書く欄の部品: Enter で追加、カーソルは残る�
   - ウィンドウ寸法（`resume.window`）は Retina 等の倍率で膨らまないよう `Window::size().to_logical(scale_factor)` で論理ピクセルへ変換し、最小 960×640 以上・異常値上限以下に丸めて保存する。また前回開いていたカードが削除済み・しまったもの・不在になっていた場合は起動時に安全に閉じて `resume.card_id` を片付ける。
 
 - 2026-12-20 Phase 1-9（グローバルショートカットと画面切替の設計）:
-  - `Bridge.is-macos`（`cfg!(target_os = "macos")`）で OS の主修飾キーを厳密に分け、macOS は `⌘`（`event.modifiers.meta`）のみ、Windows/Linux は `Ctrl`（`event.modifiers.control`）のみで `1〜5` へ反応させ、修飾キーなし・`Alt`/`Shift` 併用の誤発火を防ぐ構成とした（ヘッドレス UI テストで両 OS パターンを検証可能）。
+  - Slint 1.19.0 は macOS の ⌘ を `control`、物理 Control を `meta` に変換する。主修飾キーには全 OS で `event.modifiers.control` を使い、`Bridge.is-macos` は ⌘+Y を除外するために使う（Phase 1 レビューで訂正）。
   - `AppWindow` のルート `FocusScope` は `init => { root-focus.focus(); }` で起動直後からキーボードショートカットを受けられるようにし、`focus-on-click: false` にして背景クリックで意図せずフォーカスが外れないようにした。
   - 狭い 1 列表示中に別画面へ切り替えたときは開いていた右パネルを自動的に閉じ、移動先の画面見出しが必ず見えるようにした。
 

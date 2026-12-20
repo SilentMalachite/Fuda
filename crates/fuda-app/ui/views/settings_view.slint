@@ -54,36 +54,11 @@ export component SettingsView inherits Rectangle {
                             wrap: word-wrap;
                         }
 
-                        if !root.compact-choices: HorizontalLayout {
-                            spacing: Theme.space-2;
-
-                            ChoiceButton {
-                                label: @tr("標準（16px）");
-                                a11y-label: @tr("文字の大きさ：標準（16px）");
-                                selected: Theme.font-size-kind == FontSizeKind.standard;
-                                clicked => { Bridge.set-font-size(FontSizeKind.standard); }
-                            }
-                            ChoiceButton {
-                                label: @tr("大（18px）");
-                                a11y-label: @tr("文字の大きさ：大（18px）");
-                                selected: Theme.font-size-kind == FontSizeKind.large;
-                                clicked => { Bridge.set-font-size(FontSizeKind.large); }
-                            }
-                            ChoiceButton {
-                                label: @tr("特大（22px）");
-                                a11y-label: @tr("文字の大きさ：特大（22px）");
-                                selected: Theme.font-size-kind == FontSizeKind.xlarge;
-                                clicked => { Bridge.set-font-size(FontSizeKind.xlarge); }
-                            }
-                            ChoiceButton {
-                                label: @tr("最大（26px）");
-                                a11y-label: @tr("文字の大きさ：最大（26px）");
-                                selected: Theme.font-size-kind == FontSizeKind.max;
-                                clicked => { Bridge.set-font-size(FontSizeKind.max); }
-                            }
-                        }
-
-                        if root.compact-choices: VerticalLayout {
+                        // 同じボタンを並べ替え、文字サイズ変更やリサイズでもフォーカスを保つ。
+                        FlexboxLayout {
+                            flex-direction: root.compact-choices ? FlexboxLayoutDirection.column : FlexboxLayoutDirection.row;
+                            flex-wrap: no-wrap;
+                            alignment: stretch;
                             spacing: Theme.space-2;
 
                             HorizontalLayout {
