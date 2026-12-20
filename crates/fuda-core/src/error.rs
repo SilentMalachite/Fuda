@@ -22,6 +22,30 @@ pub enum CoreError {
         /// 不正である理由。
         reason: String,
     },
+
+    /// SQLite の操作に失敗した。
+    #[error("データベースの操作に失敗しました: {0}")]
+    Db(#[from] rusqlite::Error),
+
+    /// ファイルシステム操作に失敗した。
+    #[error("ファイルの操作に失敗しました: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// アプリが対応している版より新しいスキーマの DB を開こうとした。
+    #[error(
+        "このデータベース（版 {found}）は現在の fuda（対応版 {supported}）より新しいため開けません"
+    )]
+    UnsupportedSchemaVersion { found: u32, supported: u32 },
+
+    /// DB 接続時の PRAGMA 設定が期待どおりに反映されなかった。
+    #[error(
+        "データベース設定（PRAGMA {pragma}）が反映されませんでした: 期待={expected}, 実際={actual}"
+    )]
+    PragmaMismatch {
+        pragma: &'static str,
+        expected: String,
+        actual: String,
+    },
 }
 
 /// `fuda-core` 共通の `Result` エイリアス。

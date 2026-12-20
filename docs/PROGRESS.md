@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-1（`crates/fuda-core` 作成・`error.rs`・`model.rs` 実装）完了。次は Phase 1-2（`db.rs`・マイグレーション `0001_init.sql`・初回起動時の既定ボード／列作成）へ進む（開始前に C-4 のボード削除・列削除・`is_done_column` 制約の整理も確認する）。
+Phase 1-2（C-4 確定・`0001_init.sql`・`db.rs` 実装・初期ボード作成）完了。次は Phase 1-3（`dates.rs`: `Clock` トレイトと日付表示の言葉）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-2（`crates/fuda-core/src/db.rs` と `migrations/0001_init.sql` を実装し、接続・PRAGMA・`PRAGMA user_version` マイグレーション・初回起動時の既定ボード／列作成とテストを書く。着手前に下記 C-4 のスキーマ・削除制約を確定する）を実施する。
+ROADMAP Phase 1-3（`crates/fuda-core/src/dates.rs` に `Clock` トレイトと「今日」「明日」「11月25日（水）」等の表示用の言葉［SPEC §6.6］およびテストを実装する）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-core` クレートを新設してルート `Cargo.toml` の workspace に登録し、`#![deny(clippy::unwrap_used, clippy::expect_used)]` を有効化した。
-- `crates/fuda-core/src/error.rs`（`CoreError`, `CoreResult`）および `crates/fuda-core/src/model.rs`（`Place`, `CardColor`, `Board`, `Column`, `Card`, `Step`, `Recurrence`, `RecurrenceFreq`, `Weekday`, `RecurrenceSkip`, `Reminder`, `ReminderKind`, `ReminderState`, `ReminderLog`、SPEC §8.3/§8.5 に沿った能力判定・曜日 CSV 正規化・検証ヘルパー）を実装し、単体テスト 8 件を追加した。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（`fuda-core` 8 件＋`fuda-spike` 73 件＋統合テスト 1 件）がすべて通ることを確認し、`docs/ROADMAP.md` の `1-1` を完了（`[x]`）にした。
+- C-4（ボード削除・列削除・`is_done_column` 制約）を整理・確定し、`docs/SPEC.md`（§5.6 / §8.3 / §8.5）へ反映した。
+- `crates/fuda-core/src/migrations/0001_init.sql`（9 テーブル・9 インデックス、`idx_columns_one_done_per_board` を含む）と `crates/fuda-core/src/db.rs`（`open_file` / `open_in_memory` / `apply_pragmas` / `run_migrations` / `ensure_default_board`）、`error.rs` の DB・IO・マイグレーションエラー、単体テスト 5 件を実装した。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` が通ることを確認し、`docs/ROADMAP.md` の `1-2` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-2（C-4 確定・`0001_init.sql`・`db.rs` 実装）:
+  - （C-4 確定）`columns.is_done_column` は `CREATE UNIQUE INDEX idx_columns_one_done_per_board ON columns(board_id) WHERE is_done_column = 1;` で 1 ボード最大 1 列（0 個または 1 個）に制限した。できた列がないボードへ「できた」のやることカードを移すときは、いちばん左の列へ入れ `done_at` を外す（元に戻すで復元）。
+  - （C-4 確定）`cards.column_id` の `ON DELETE RESTRICT` を安全網として維持し、列削除時は **しまったもの・ゴミ箱を含む** 対象列の全カードを残るいちばん左の列へ移動（移先列の `is_done_column` に合わせて `done_at` を整合）、ボード削除時は対象ボードの全カードを「やること」へ移動（できた列は `done_at` 保持、`archived_at`/`deleted_at` 保持）したうえで削除し、Undo 時に元 ID ごと完全復元する方針とした。また、最後の 1 ボードは最後の 1 列と同様に削除不可（メニューに出さない）とした。
+  - `fuda-core` に `rusqlite`（workspace の `0.43.0`, `features = ["bundled"]`, `MIT`、既存 `Cargo.lock` と同一）を追加し、初回起動の既定ボード作成は `now_ms: i64` 引数で時刻を受け取る形にして `Clock` 依存規約を保った。
 
 - 2026-12-20 Phase 1-1（`fuda-core` 土台・`model.rs` 設計）:
   - `crates/fuda-core` は Slint に依存せず、`#![deny(clippy::unwrap_used, clippy::expect_used)]`（テストモジュールのみ局所許可）で運用する。
@@ -98,7 +103,6 @@ ROADMAP Phase 1-2（`crates/fuda-core/src/db.rs` と `migrations/0001_init.sql` 
 - 敵対的レビューで判明した要検討事項（SPEC 反映・Phase 1 までに判断）:
   - `slint 1.19.0` の間接依存に含まれる `BSL-1.0`（`clipboard-win`, `error-code`）と `Unlicense`（`ksni`）を SPEC §11.2 / `deny.toml` の許可リストへ追加するか。
   - Phase 1 までに判断: `fuda-app` で予定している `directories` クレートも `dirs-sys` → `option-ext`（`MPL-2.0`）へ依存する可能性があるため、OS API／環境変数による保存先解決へ切り替えるか `MPL-2.0` 扱いを決める。
-  - （C-4）SPEC §8.3 / §8.5 のボード削除・列削除時のゴミ箱／しまったカードを含む `column_id`（`ON DELETE RESTRICT`）と Undo 設計、最後の 1 ボード削除可否、および `is_done_column`（0 個・複数個）の部分ユニーク制約の整理。
   - Phase 4 開始時までに統一: 「閉じているあいだの知らせ」の見出し判定を SPEC §8.8 の文言どおり `fire_at <= いま - 2分` にするか、スリープ区間内（`last_checked_at < fire_at < いま`）で到来したものすべてにするかを確定する。
 
 ## わかっている問題

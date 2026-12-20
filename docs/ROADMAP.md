@@ -62,7 +62,7 @@
 
 ### core
 - [x] 1-1 `fuda-core` を作る。`model.rs`（Card, Step, Board, Column, Place, CardColor）。（`crates/fuda-core` を workspace に追加し、`#![deny(clippy::unwrap_used, clippy::expect_used)]`・`error.rs`（`CoreError`/`CoreResult`）・`model.rs`（`Card`, `Step`, `Board`, `Column`, `Place`, `CardColor`, `Recurrence`, `RecurrenceFreq`, `Weekday`, `RecurrenceSkip`, `Reminder`, `ReminderKind`, `ReminderState`, `ReminderLog` および検証・変換ヘルパー、単体テスト 8 件）を実装済み）
-- [ ] 1-2 `db.rs`: 接続、PRAGMA、マイグレーション `0001_init.sql`（§8.3。予定・繰り返し・知らせのテーブルも最初から入れる）。最初の起動でボードと列を作る。
+- [x] 1-2 `db.rs`: 接続、PRAGMA、マイグレーション `0001_init.sql`（§8.3。予定・繰り返し・知らせのテーブルも最初から入れる）。最初の起動でボードと列を作る。（C-4 の `is_done_column` 部分ユニーク制約・列／ボード削除ルール・最後の 1 ボード削除不可を SPEC §5.6/§8.3/§8.5 に反映したうえで、`crates/fuda-core/src/migrations/0001_init.sql` と `db.rs`、単体テスト 5 件を実装済み）
 - [ ] 1-3 `dates.rs`: `Clock` トレイト。「今日」「明日」「11月25日（水）」の表示の言葉（§6.6）。
 - [ ] 1-4 `repo/` と `service.rs` の最初のもの: カードを作る、文字を変える、場所を移す、ゴミ箱へ入れる／戻す、並べ替え。§8.5 の 1〜4、8〜10 のテスト。
 - [ ] 1-5 `command.rs`: 上の操作の Command と、その逆の操作。テスト。
