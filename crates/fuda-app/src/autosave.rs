@@ -26,6 +26,8 @@ pub const SAVING_INDICATOR_THRESHOLD: Duration = Duration::from_secs(1);
 /// 状態バー右端の通常表示
 pub const LABEL_SAVED: &str = "保存済み";
 
+pub(crate) const LABEL_UNSAVED: &str = "未保存";
+
 /// 保存に 1 秒以上かかったときだけの表示
 pub const LABEL_SAVING: &str = "保存中…";
 
@@ -184,7 +186,7 @@ impl AutosaveController {
                 eprintln!("エラー: 自動保存に失敗しました: {err}");
                 if let Some(window) = self.app_weak.upgrade() {
                     show_error(&window, StatusKind::SaveError);
-                    apply_save_status_text(&window, "未保存");
+                    apply_save_status_text(&window, LABEL_UNSAVED);
                 }
                 false
             }

@@ -12,20 +12,13 @@ export component DetailPanel inherits Rectangle {
         padding: Theme.space-4;
         spacing: Theme.space-4;
 
-        if root.is-narrow: HorizontalLayout {
-            alignment: start;
-
-            FudaButton {
-                label: @tr("← 一覧に戻る");
-                a11y-label: @tr("一覧に戻る");
-                focus-changed-event => { Bridge.detail-focused = self.has-focus; }
-                clicked => { Bridge.close-card(); }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: Theme.space-2;
+        // 同じボタンを、通常は見出しの右、狭いときは見出しの上に置く。
+        FlexboxLayout {
+            flex-direction: root.is-narrow ? FlexboxLayoutDirection.column-reverse : FlexboxLayoutDirection.row;
+            flex-wrap: no-wrap;
+            spacing: root.is-narrow ? Theme.space-4 : Theme.space-2;
             alignment: space-between;
+            vertical-stretch: 0;
 
             Text {
                 horizontal-stretch: 1;
@@ -38,10 +31,11 @@ export component DetailPanel inherits Rectangle {
                 wrap: word-wrap;
             }
 
-            if !root.is-narrow: FudaButton {
-                label: @tr("閉じる");
-                a11y-label: @tr("カードの中身を閉じる");
-                compact: true;
+            FudaButton {
+                cross-axis-self-alignment: root.is-narrow ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+                label: root.is-narrow ? @tr("← 一覧に戻る") : @tr("閉じる");
+                a11y-label: root.is-narrow ? @tr("一覧に戻る") : @tr("カードの中身を閉じる");
+                compact: !root.is-narrow;
                 focus-changed-event => { Bridge.detail-focused = self.has-focus; }
                 clicked => { Bridge.close-card(); }
             }

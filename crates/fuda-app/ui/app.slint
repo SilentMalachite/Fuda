@@ -160,14 +160,12 @@ export component AppWindow inherits Window {
                     background: Theme.border;
                 }
 
-                // 右: カードの中身（カードを開いたときだけ表示。狭いときは中央の代わりに残り幅全体を使う）
-                if root.is-narrow && root.is-detail-open: DetailPanel {
-                    is-narrow: true;
+                // 幅が変わっても同じパネルを使い、フォーカスや編集中の状態を保つ。
+                if root.is-detail-open: DetailPanel {
+                    is-narrow: root.is-narrow;
+                    min-width: root.is-narrow ? 0px : Theme.detail-panel-width;
+                    max-width: root.is-narrow ? root.width : Theme.detail-panel-width;
                     horizontal-stretch: 1;
-                }
-                if !root.is-narrow && root.is-detail-open: DetailPanel {
-                    is-narrow: false;
-                    width: Theme.detail-panel-width;
                 }
             }
 

@@ -11,7 +11,7 @@ use fuda_core::{
 use i_slint_core::{MotionPreference, with_existing_context};
 use slint::ComponentHandle;
 
-use crate::autosave::AutosaveController;
+use crate::autosave::{AutosaveController, LABEL_UNSAVED};
 use crate::history::History;
 use crate::resume;
 use crate::ui::{
@@ -177,11 +177,20 @@ pub fn apply_appearance(app: &AppWindow, settings: &AppSettings) {
     apply_scroll_motion(settings.reduce_motion);
 }
 
+// 「設定」と「いまの1つ」は、前回の状態を復元するときも画面全体を使う。
+fn allows_detail_panel(view: ViewKind) -> bool {
+    !matches!(view, ViewKind::Settings | ViewKind::Focus)
+}
+
 /// 現在の表示画面を `global Bridge` へ反映する
 pub fn apply_current_view(app: &AppWindow, view: ViewKind) {
     let bridge = app.global::<Bridge>();
     if bridge.get_settings_focused() && view != ViewKind::Settings {
         app.invoke_restore_focus();
+        bridge.set_settings_focused(false);
+    }
+    if app.get_is_detail_open() && (app.get_is_narrow() || !allows_detail_panel(view)) {
+        apply_opened_card(app, None);
     }
     bridge.set_current_view(view);
     bridge.set_current_view_title(view_title_ja(view).into());
@@ -234,7 +243,20 @@ pub(crate) fn show_error(app: &AppWindow, kind: StatusKind) {
     bridge.set_status_can_undo(false);
 }
 
-/// 保存できた設定だけを画面に反映する。入力中の下書きの「未保存」は維持する。
+/// 設定の保存では、下書き自体の保存失敗や終了警告は解消しない。
+fn clear_recovered_error(app: &AppWindow) {
+    let bridge = app.global::<Bridge>();
+    let recovered = match bridge.get_status_kind() {
+        StatusKind::AppearanceError | StatusKind::OpenError => true,
+        StatusKind::SaveError => bridge.get_draft_save_status() != LABEL_UNSAVED,
+        StatusKind::Message | StatusKind::CloseWarning => false,
+    };
+    if recovered {
+        set_status(app, "", false);
+    }
+}
+
+/// 保存できた設定だけを画面に反映する。
 fn finish_appearance_save(
     window: &AppWindow,
     result: fuda_core::CoreResult<()>,
@@ -246,9 +268,7 @@ fn finish_appearance_save(
         return;
     }
     apply();
-    if window.global::<Bridge>().get_status_kind() == StatusKind::AppearanceError {
-        set_status(window, "", false);
-    }
+    clear_recovered_error(window);
 }
 
 /// 見た目変更コールバックを `global Theme` と DB（`settings`）へ接続する（SPEC §5.12, §6.4）
@@ -324,18 +344,16 @@ fn finish_resume_save(app: &AppWindow, context: &str, result: anyhow::Result<()>
     if let Err(err) = result {
         eprintln!("エラー: {context}: {err}");
         show_error(app, StatusKind::SaveError);
-    } else if matches!(
-        app.global::<Bridge>().get_status_kind(),
-        StatusKind::AppearanceError | StatusKind::SaveError | StatusKind::OpenError
-    ) {
-        set_status(app, "", false);
+    } else {
+        clear_recovered_error(app);
     }
 }
 
 /// 開くときも復元時も、表示できるカードの ID とタイトルだけを一緒に反映する。
 pub(crate) fn apply_opened_card(app: &AppWindow, card: Option<Card>) -> Option<i64> {
     let bridge = app.global::<Bridge>();
-    if let Some(card) = card.filter(Card::is_active)
+    if allows_detail_panel(bridge.get_current_view())
+        && let Some(card) = card.filter(Card::is_active)
         && let Ok(id) = i32::try_from(card.id)
     {
         bridge.set_opened_card_id(id);
@@ -344,6 +362,7 @@ pub(crate) fn apply_opened_card(app: &AppWindow, card: Option<Card>) -> Option<i
     }
     if bridge.get_detail_focused() {
         app.invoke_restore_focus();
+        bridge.set_detail_focused(false);
     }
     bridge.set_opened_card_id(-1);
     bridge.set_opened_card_title("".into());
@@ -363,14 +382,9 @@ pub fn bind_navigation_callbacks(
             return;
         }
         if let Some(window) = weak.upgrade() {
+            let had_card = window.get_is_detail_open();
             apply_current_view(&window, view);
-            // 狭い 1 列表示でカードが開いていた場合は、移った先の画面見出しが見えるよう閉じる
-            let closed_card = if window.get_is_narrow() && window.get_is_detail_open() {
-                apply_opened_card(&window, None);
-                true
-            } else {
-                false
-            };
+            let closed_card = had_card && !window.get_is_detail_open();
 
             let save_result = {
                 let db = conn.borrow();

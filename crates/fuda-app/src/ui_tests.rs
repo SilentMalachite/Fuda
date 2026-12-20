@@ -796,6 +796,107 @@ fn open_card_clears_the_previous_card_for_missing_and_inactive_ids() {
 }
 
 #[test]
+fn settings_keeps_focus_when_large_fonts_force_one_column_after_opening_a_card() {
+    ensure_testing_backend_initialized();
+    for label in ["文字の大きさ：特大（22px）", "文字の大きさ：最大（26px）"]
+    {
+        let app = AppWindow::new().unwrap();
+        let rt = setup_test_runtime(&app);
+        bind_appearance_callbacks(&app, rt.conn.clone());
+        bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+        bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+        app.window().set_size(PhysicalSize::new(1280, 800));
+        let bridge = app.global::<Bridge>();
+        bridge.invoke_open_card(rt.create_card("買い物"));
+        assert!(app.get_is_detail_open());
+        find_single_by_role_and_label(&app, AccessibleRole::Tab, "設定")
+            .mock_single_click(PointerEventButton::Left);
+        let choice = find_single_by_role_and_label(&app, AccessibleRole::RadioButton, label);
+        choice.mock_single_click(PointerEventButton::Left);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        assert!(app.get_is_narrow());
+        find_single_by_role_and_label(&app, AccessibleRole::Text, "見た目");
+        assert_eq!(choice.accessible_checked(), Some(true));
+        assert!(bridge.get_settings_focused());
+        assert!(!app.get_is_detail_open());
+        assert_eq!(
+            settings::get_resume_card_id(&rt.conn.borrow()).unwrap(),
+            None
+        );
+
+        dispatch_modified_key(app.window(), Key::Control, "2");
+        assert_eq!(bridge.get_current_view(), ViewKind::Tasks);
+        assert!(!bridge.get_settings_focused());
+        // サイドバーで「予定」を押したあとの Tab は「メモ」へ進む。
+        find_single_by_role_and_label(&app, AccessibleRole::Tab, "予定")
+            .mock_single_click(PointerEventButton::Left);
+        dispatch_key_tap(app.window(), Key::Tab);
+        dispatch_key_tap(app.window(), Key::Return);
+        assert_eq!(bridge.get_current_view(), ViewKind::Notes);
+    }
+}
+
+#[test]
+fn settings_and_focus_do_not_restore_an_obsolete_detail_panel() {
+    ensure_testing_backend_initialized();
+    for view in [ViewKind::Settings, ViewKind::Focus] {
+        let app = AppWindow::new().unwrap();
+        let rt = setup_test_runtime(&app);
+        let id = rt.create_card("買い物");
+        let db = rt.conn.borrow();
+        resume::save_view(&db, view).unwrap();
+        resume::save_opened_card(&db, Some(id.into())).unwrap();
+        resume::restore_on_startup(&app, &db).unwrap();
+        assert_eq!(app.global::<Bridge>().get_current_view(), view);
+        assert!(!app.get_is_detail_open());
+        assert_eq!(settings::get_resume_card_id(&db).unwrap(), None);
+    }
+}
+
+#[test]
+fn resizing_a_focused_detail_panel_preserves_keyboard_operation_in_both_directions() {
+    ensure_testing_backend_initialized();
+    for (from, to, label) in [
+        (1280, 960, "一覧に戻る"),
+        (960, 1280, "カードの中身を閉じる"),
+    ] {
+        let app = AppWindow::new().unwrap();
+        let rt = setup_test_runtime(&app);
+        bind_layout_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+        bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+        bind_history_callbacks(
+            &app,
+            rt.conn.clone(),
+            rt.history.clone(),
+            rt.autosave.clone(),
+        );
+        app.window().set_size(PhysicalSize::new(from, 640));
+        let bridge = app.global::<Bridge>();
+        let id = rt.create_card("買い物");
+        bridge.invoke_open_card(id);
+        assert!(rt.autosave.schedule_card_text_edit(id.into(), "牛乳", ""));
+        assert!(rt.autosave.finish_editing_session());
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        // サイドバーの 9 項目を通ってパネルのボタンに移る。
+        for _ in 0..10 {
+            dispatch_key_tap(app.window(), Key::Tab);
+        }
+        assert!(bridge.get_detail_focused());
+        app.window().set_size(PhysicalSize::new(to, 640));
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        find_single_by_role_and_label(&app, AccessibleRole::Button, label);
+        assert!(bridge.get_detail_focused());
+        dispatch_modified_key(app.window(), Key::Control, "z");
+        assert_eq!(bridge.get_opened_card_title(), "買い物");
+        dispatch_key_tap(app.window(), Key::Escape);
+        assert!(!app.get_is_detail_open());
+        assert!(!bridge.get_detail_focused());
+        dispatch_modified_key(app.window(), Key::Control, "3");
+        assert_eq!(bridge.get_current_view(), ViewKind::Events);
+    }
+}
+
+#[test]
 fn sidebar_keeps_keyboard_focus_when_the_detail_panel_closes() {
     ensure_testing_backend_initialized();
     for width in [960, 1280] {
@@ -1432,7 +1533,7 @@ fn autosave_updates_only_the_open_cards_heading_after_success() {
 }
 
 #[test]
-fn open_error_clears_on_retry_navigation_or_successful_autosave() {
+fn open_error_clears_on_retry_navigation_appearance_save_or_autosave() {
     ensure_testing_backend_initialized();
     let app = AppWindow::new().unwrap();
     let rt = setup_test_runtime(&app);
@@ -1457,6 +1558,12 @@ fn open_error_clears_on_retry_navigation_or_successful_autosave() {
     bridge.invoke_select_view(ViewKind::Tasks);
     assert!(bridge.get_status_message().is_empty());
 
+    bind_appearance_callbacks(&app, rt.conn.clone());
+    fail_open();
+    bridge.invoke_set_font_size(FontSizeKind::Large);
+    assert!(bridge.get_status_message().is_empty());
+    assert_eq!(bridge.get_save_status_text(), "保存済み");
+
     fail_open();
     assert!(rt.autosave.schedule_card_text_edit(id.into(), "編集", ""));
     assert_eq!(bridge.get_status_kind(), StatusKind::OpenError);
@@ -1470,24 +1577,30 @@ fn save_errors_override_a_saved_draft_indicator_until_recovery() {
     let app = AppWindow::new().unwrap();
     let rt = setup_test_runtime(&app);
     bind_navigation_callbacks(&app, rt.conn.clone(), rt.autosave.clone());
+    bind_appearance_callbacks(&app, rt.conn.clone());
     let bridge = app.global::<Bridge>();
-    rt.conn
-        .borrow()
-        .pragma_update(None, "query_only", true)
-        .unwrap();
-    bridge.invoke_select_view(ViewKind::Tasks);
-    assert_eq!(bridge.get_status_kind(), StatusKind::SaveError);
-    assert_eq!(bridge.get_draft_save_status(), "保存済み");
-    assert_eq!(bridge.get_save_status_text(), "未保存");
-    rt.conn
-        .borrow()
-        .pragma_update(None, "query_only", false)
-        .unwrap();
+    let fail_view_save = |view| {
+        let db = rt.conn.borrow();
+        db.pragma_update(None, "query_only", true).unwrap();
+        bridge.invoke_select_view(view);
+        db.pragma_update(None, "query_only", false).unwrap();
+        assert_eq!(bridge.get_status_kind(), StatusKind::SaveError);
+        assert_eq!(bridge.get_draft_save_status(), "保存済み");
+        assert_eq!(bridge.get_save_status_text(), "未保存");
+    };
+    fail_view_save(ViewKind::Tasks);
     bridge.invoke_select_view(ViewKind::Tasks);
     assert!(bridge.get_status_message().is_empty());
     assert_eq!(bridge.get_save_status_text(), "保存済み");
 
+    fail_view_save(ViewKind::Settings);
+    bridge.invoke_set_theme(ThemeKind::Kurai);
+    assert!(bridge.get_status_message().is_empty());
+    assert_eq!(bridge.get_save_status_text(), "保存済み");
+
     bridge.set_status_kind(StatusKind::CloseWarning);
+    bridge.invoke_set_reduce_motion(false);
+    assert_eq!(bridge.get_status_kind(), StatusKind::CloseWarning);
     assert_eq!(bridge.get_save_status_text(), "未保存");
 }
 
@@ -1673,6 +1786,8 @@ fn save_indicator_recovers_across_operations_without_hiding_a_failed_draft() {
     assert!(!rt.autosave.flush_pending());
     read_only(false);
     b.invoke_set_theme(ThemeKind::Kurai);
+    assert_eq!(b.get_status_kind(), StatusKind::SaveError);
+    assert!(rt.autosave.has_pending());
     assert_eq!(b.get_save_status_text(), "未保存");
     assert!(rt.autosave.finish_editing_session());
     assert_eq!(b.get_save_status_text(), "保存済み");
