@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/fuda-core",
+    "crates/fuda-app",
     "spike/fuda-spike",
 ]
 

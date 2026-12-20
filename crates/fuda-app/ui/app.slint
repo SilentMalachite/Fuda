@@ -1,0 +1,63 @@
+// fuda メインウィンドウ（SPEC §5.1, §7.1, §7.4）
+// フォントは GPL-3.0-only と SIL OFL 1.1 の分離のため Rust 側で起動時に外部ファイルから読み込む
+import { Theme, ThemeKind, FontSizeKind, CardColorKind } from "theme.slint";
+import { Bridge, PlaceKind, ViewKind, CardRow } from "bridge.slint";
+
+export { Theme, ThemeKind, FontSizeKind, CardColorKind, Bridge, PlaceKind, ViewKind, CardRow }
+
+export component AppWindow inherits Window {
+    title: @tr("fuda");
+    min-width: Theme.window-min-width;
+    min-height: Theme.window-min-height;
+    preferred-width: Theme.window-default-width;
+    preferred-height: Theme.window-default-height;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.font-base;
+
+    VerticalLayout {
+        padding: Theme.space-6;
+        spacing: Theme.space-4;
+
+        Text {
+            text: Bridge.current-view-title;
+            font-size: Theme.font-heading;
+            font-weight: 700;
+            color: Theme.text;
+            line-height-factor: Theme.line-height;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: Theme.border-width;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-2;
+
+                Text {
+                    text: @tr("ここは空です。思いついたことを上の欄に書けます。");
+                    font-size: Theme.font-base;
+                    color: Theme.text-muted;
+                    line-height-factor: Theme.line-height;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+
+            Text {
+                text: Bridge.save-status-text;
+                font-size: Theme.font-small;
+                color: Theme.text-muted;
+                line-height-factor: Theme.line-height;
+            }
+        }
+    }
+}

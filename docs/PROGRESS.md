@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-6（`repo/settings.rs`: SPEC §8.4 全 20 キーの読み書きと既定値）完了。Phase 1 の `fuda-core` 土台（1-1〜1-6）がすべて揃い、次は Phase 1-7（`fuda-app` 作成・`build.rs`・`ui/app.slint`・`ui/theme.slint`・`ui/bridge.slint`）へ進む（着手前に下記 `directories` クレートの `MPL-2.0` 依存可否／自前パス解決方針を確認する）。
+Phase 1-7（`crates/fuda-app` 作成・`build.rs`・`ui/theme.slint`・`ui/bridge.slint`・`ui/app.slint`・独立同梱フォント読込）完了。次は Phase 1-8（全体の配置: サイドバー、中央、右のパネル、状態バー、狭いときの 1 列表示）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-7（`crates/fuda-app` を作成し、`build.rs`、`ui/app.slint`、`ui/theme.slint`［3 つの配色・4 つの文字の大きさ］、`ui/bridge.slint` を実装する。着手前にデータ保存先解決の `directories` 採否［`MPL-2.0` 回避］を確認する）を実施する。
+ROADMAP Phase 1-8（SPEC §5.1 の全体の配置: サイドバー［上 5 場所＋下 4 画面、背景色と左の太線］、中央、右のパネル、状態バー、1100px 未満または文字「特大」以上の 1 列表示＋「← 一覧に戻る」）を実装する。
 
 ## 最後にやったこと
 
-- `crates/fuda-core/src/repo/settings.rs` に SPEC §8.4 の全 20 キー定数・型安全な列挙型（`FontSize`, `ThemeKind`, `WeekStart`, `NoticeCorner`, `CloseBehavior`, `ResumeView`, `ScheduleView`）・`WindowBounds`・`AppSettings`（SPEC §5.12 の既定値）・個別／一括読み書き・バリデーション・単体テスト 3 件を実装した。
-- `crates/fuda-core/Cargo.toml` で `serde_json`（既存 `Cargo.lock` と同一、`MIT OR Apache-2.0`）を `[dependencies]` へ移動し、`command.rs` / `service.rs` の `focus.card_id` 読み書きを `repo::settings` へ共通化した。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全通過を確認し、`docs/ROADMAP.md` の `1-6` を完了（`[x]`）にした。
+- `crates/fuda-app` を workspace へ追加し、`build.rs`（debug プロファイルのみ `with_debug_info(true)`）、`ui/theme.slint`（SPEC §7.1〜§7.5 の 3 配色 `yasashii`/`kurai`/`hakkiri` 全 12 トークン・カード色 7 種・4 文字サイズ 16/18/22/26px・固定論理 px 余白・`motion-duration`）、`ui/bridge.slint`（`PlaceKind`・`ViewKind`・`CardRow`・`global Bridge`）、`ui/app.slint`（最小 `AppWindow`）を実装した。
+- `crates/fuda-app/fonts/` に BIZ UDPゴシック（Regular/Bold）と `OFL.txt` を独立ファイルとして同梱し、`src/fonts.rs`（実行時読込と `OFL.txt` 参照）、`src/bridge.rs`（`fuda-core` との双方向型変換と外観・画面見出し同期）、`src/main.rs`、`src/ui_tests.rs`（ヘッドレス UI テスト 5 件＋フォントテスト 5 件）を実装した。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（全 119 件）、`dev-mcp`/`dev-preview`/`dev-clock` ビルド、および実機起動＋Slint MCP での要素ツリー・日本語アクセシビリティ・スクリーンショット確認を完了し、`docs/ROADMAP.md` の `1-7` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-7（`fuda-app` クレートと `Theme` / `Bridge` の設計）:
+  - `crates/fuda-app` は `src/lib.rs`（`bridge`, `fonts`, `ui`）と `src/main.rs` を分離し、`#![deny(clippy::unwrap_used, clippy::expect_used)]`（Slint 生成領域とテストのみ局所許可）を適用した。新規クレート追加や `Cargo.lock` への外部依存追加はゼロ（既存の `fuda-core`・`slint`・`slint-build`・`anyhow`・`i-slint-backend-testing` のみ使用）。
+  - `ui/theme.slint` に SPEC §7.1〜§7.5 の全トークン（3 配色 × 12 色、カード色 7 種の `card-color-brush`、4 文字サイズ、`is-xlarge-or-more`、`motion-duration`）を集約し、`ui/bridge.slint` には `PlaceKind` に加えて 9 画面用の `ViewKind` を定義した（`CardRow.color` は型安全な `CardColorKind` とした）。
+  - `fuda-app/Cargo.toml` に開発専用フィーチャー `dev-preview = ["slint/live-preview"]`、`dev-mcp = ["slint/mcp"]`、`dev-clock = []` を配置し、いずれも既定ビルド（リリース）には含めない構成とした。
 
 - 2026-12-20 Phase 1-6（`repo/settings.rs` の設計）:
   - SPEC §8.4 の全 20 キーを `repo::settings` の定数・型付き getter/setter・`load_all() -> CoreResult<AppSettings>` として実装し、未設定キーは SPEC §5.12 の既定値（標準 16px、やさしい、動きを減らす ON、月曜始まり、右上、OS 通知 ON、朝 08:00、夜 20:00、うしろで動き続ける、ログイン起動 OFF、初回画面 `inbox`、週間表示 `week`）を返す設計とした。

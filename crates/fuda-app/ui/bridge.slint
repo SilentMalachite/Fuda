@@ -1,0 +1,71 @@
+// Rust（fuda-app / fuda-core）と .slint のやりとりを集約するブリッジ（SPEC §9.4）
+import { ThemeKind, FontSizeKind, CardColorKind } from "theme.slint";
+
+// カードの置き場所 5 種（SPEC §3, §9.4）
+export enum PlaceKind {
+    inbox,
+    tasks,
+    events,
+    notes,
+    board,
+}
+
+// サイドバーで切り替える 9 画面（SPEC §5.1, §8.4 resume.view）
+export enum ViewKind {
+    inbox,
+    tasks,
+    events,
+    notes,
+    board,
+    focus,
+    search,
+    tidy,
+    settings,
+}
+
+// 一覧に表示する 1 行分のカード情報（SPEC §9.4）
+export struct CardRow {
+    id: int,
+    title: string,
+    when-text: string,
+    is-overdue: bool,
+    is-past: bool,
+    done: bool,
+    steps-text: string,
+    has-reminder: bool,
+    repeat-text: string,
+    color: CardColorKind,
+    highlighted: bool,
+}
+
+export global Bridge {
+    // 現在の画面と一覧状態（Rust から流し込む）
+    in property <ViewKind> current-view: ViewKind.inbox;
+    in property <PlaceKind> current-place: PlaceKind.inbox;
+    in property <string> current-view-title: @tr("とりあえず");
+    in property <[CardRow]> rows;
+    in property <int> opened-card-id: -1;
+    in property <string> next-reminder-text: "";
+
+    // 状態バー（SPEC §6.5）
+    in property <string> status-message: "";
+    in property <bool> status-can-undo: false;
+    in property <bool> status-can-redo: false;
+    in property <string> save-status-text: @tr("保存済み");
+
+    // 画面遷移・カード操作コールバック
+    callback select-view(ViewKind);
+    callback add-card(PlaceKind, string /* title */, string /* date */, string /* time */);
+    callback toggle-done(int /* card id */);
+    callback open-card(int /* card id */);
+    callback close-card();
+    callback move-to(int /* card id */, PlaceKind);
+    callback undo();
+    callback redo();
+    callback dismiss-status();
+
+    // 見た目設定の変更コールバック（Theme と設定永続化の橋渡し）
+    callback set-theme(ThemeKind);
+    callback set-font-size(FontSizeKind);
+    callback set-reduce-motion(bool);
+}

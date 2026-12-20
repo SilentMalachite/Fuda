@@ -1,0 +1,183 @@
+// fuda のデザインシステムトークン（SPEC §7.1〜§7.5）
+// 色・余白・角丸・文字の大きさは、すべてこの global Theme から参照する。
+
+export enum ThemeKind {
+    yasashii,
+    kurai,
+    hakkiri,
+}
+
+export enum FontSizeKind {
+    standard,
+    large,
+    xlarge,
+    max,
+}
+
+export enum CardColorKind {
+    none,
+    sora,
+    midori,
+    suna,
+    sakura,
+    fuji,
+    ishi,
+}
+
+export global Theme {
+    // 見た目設定（既定値は SPEC §5.12 準拠）
+    in-out property <ThemeKind> kind: ThemeKind.yasashii;
+    in-out property <FontSizeKind> font-size-kind: FontSizeKind.standard;
+    in-out property <bool> reduce-motion: true;
+
+    // フォントファミリー（起動時に外部ファイルから読み込む。SPEC §7.4, §11.2）
+    out property <string> font-family: "BIZ UDPGothic";
+
+    // 3 種類の配色トークン（SPEC §7.2）
+    out property <color> bg:
+        root.kind == ThemeKind.kurai ? #1C2422 :
+        root.kind == ThemeKind.hakkiri ? #FFFFFF :
+        #F3F1EC;
+
+    out property <color> surface:
+        root.kind == ThemeKind.kurai ? #26302E :
+        root.kind == ThemeKind.hakkiri ? #FFFFFF :
+        #FBFAF7;
+
+    out property <color> text:
+        root.kind == ThemeKind.kurai ? #E7E9E6 :
+        root.kind == ThemeKind.hakkiri ? #000000 :
+        #2E2E2B;
+
+    out property <color> text-muted:
+        root.kind == ThemeKind.kurai ? #B3BAB6 :
+        root.kind == ThemeKind.hakkiri ? #333333 :
+        #5E5D58;
+
+    out property <color> border:
+        root.kind == ThemeKind.kurai ? #3A4643 :
+        root.kind == ThemeKind.hakkiri ? #000000 :
+        #D9D5CC;
+
+    out property <color> border-control:
+        root.kind == ThemeKind.kurai ? #8E9C98 :
+        root.kind == ThemeKind.hakkiri ? #000000 :
+        #7D7A72;
+
+    out property <color> accent:
+        root.kind == ThemeKind.kurai ? #7FC4BA :
+        root.kind == ThemeKind.hakkiri ? #083E7D :
+        #2F6F6A;
+
+    out property <color> on-accent:
+        root.kind == ThemeKind.kurai ? #102220 :
+        root.kind == ThemeKind.hakkiri ? #FFFFFF :
+        #FFFFFF;
+
+    out property <color> focus:
+        root.kind == ThemeKind.kurai ? #9CC8FF :
+        root.kind == ThemeKind.hakkiri ? #B34700 :
+        #2B5FA6;
+
+    out property <color> select:
+        root.kind == ThemeKind.kurai ? #2F4A46 :
+        root.kind == ThemeKind.hakkiri ? #D6E6FA :
+        #DCE9E6;
+
+    // danger / on-danger は「ゴミ箱を空にする」の［消す］専用（SPEC §7.2）
+    out property <color> danger:
+        root.kind == ThemeKind.kurai ? #E08585 :
+        root.kind == ThemeKind.hakkiri ? #991B1B :
+        #A63A3A;
+
+    out property <color> on-danger:
+        root.kind == ThemeKind.kurai ? #1F0D0D :
+        root.kind == ThemeKind.hakkiri ? #FFFFFF :
+        #FFFFFF;
+
+    // カードの色 7 種（左端 6px 帯用、SPEC §7.3）
+    out property <color> card-color-sora:
+        root.kind == ThemeKind.kurai ? #8DB8E0 :
+        root.kind == ThemeKind.hakkiri ? #1F5C99 :
+        #4F86B8;
+
+    out property <color> card-color-midori:
+        root.kind == ThemeKind.kurai ? #8CC49A :
+        root.kind == ThemeKind.hakkiri ? #2A6B37 :
+        #4E8A5C;
+
+    out property <color> card-color-suna:
+        root.kind == ThemeKind.kurai ? #D9B878 :
+        root.kind == ThemeKind.hakkiri ? #7A5A12 :
+        #9E7B3A;
+
+    out property <color> card-color-sakura:
+        root.kind == ThemeKind.kurai ? #E39AB0 :
+        root.kind == ThemeKind.hakkiri ? #9C2F52 :
+        #B8607A;
+
+    out property <color> card-color-fuji:
+        root.kind == ThemeKind.kurai ? #B3A3DB :
+        root.kind == ThemeKind.hakkiri ? #5A3E94 :
+        #7D68A8;
+
+    out property <color> card-color-ishi:
+        root.kind == ThemeKind.kurai ? #B0ABA2 :
+        root.kind == ThemeKind.hakkiri ? #4D4A44 :
+        #77736B;
+
+    public pure function card-color-brush(c: CardColorKind) -> color {
+        if (c == CardColorKind.sora) { return root.card-color-sora; }
+        if (c == CardColorKind.midori) { return root.card-color-midori; }
+        if (c == CardColorKind.suna) { return root.card-color-suna; }
+        if (c == CardColorKind.sakura) { return root.card-color-sakura; }
+        if (c == CardColorKind.fuji) { return root.card-color-fuji; }
+        if (c == CardColorKind.ishi) { return root.card-color-ishi; }
+        return transparent;
+    }
+
+    // 4 段階の文字の大きさ（SPEC §7.1: 16 / 18 / 22 / 26px）
+    out property <length> font-base:
+        root.font-size-kind == FontSizeKind.large ? 18px :
+        root.font-size-kind == FontSizeKind.xlarge ? 22px :
+        root.font-size-kind == FontSizeKind.max ? 26px :
+        16px;
+
+    out property <length> font-heading: root.font-base * 1.5;
+    out property <length> font-small: max(14px, root.font-base * 0.875);
+    // BIZ UDPゴシックの natural line height は 1.0000em のため 1.6 で厳密に 1.6 倍
+    out property <float> line-height: 1.6;
+    // SPEC §5.1: 「特大」以上は 1 列表示に切り替える判定用
+    out property <bool> is-xlarge-or-more:
+        root.font-size-kind == FontSizeKind.xlarge || root.font-size-kind == FontSizeKind.max;
+
+    // 余白（文字サイズを変えても固定論理 px。SPEC §7.1）
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-6: 24px;
+    out property <length> space-8: 32px;
+
+    // 角丸・枠線・帯・押しやすさ最小寸法（SPEC §6.2, §6.3, §7.1, §7.3）
+    out property <length> radius: 8px;
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 6px;
+    out property <length> border-width: 1px;
+    out property <length> focus-width: 3px;
+    out property <length> indicator-width: 4px;
+    out property <length> indicator-height: 3px;
+    out property <length> card-band-width: 6px;
+    out property <length> notice-border-width: 3px;
+    out property <length> touch-min: 44px;
+
+    // ウィンドウ寸法（SPEC §5.1, §8.4）
+    out property <length> window-min-width: 960px;
+    out property <length> window-min-height: 640px;
+    out property <length> window-default-width: 1280px;
+    out property <length> window-default-height: 800px;
+    out property <length> narrow-threshold: 1100px;
+
+    // 動きの時間（SPEC §7.5: 「動きを減らす」オンは 0ms、オフでも 150ms 以下）
+    out property <duration> motion-duration: root.reduce-motion ? 0ms : 150ms;
+}

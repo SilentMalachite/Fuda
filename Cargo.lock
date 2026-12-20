@@ -1364,6 +1364,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuda-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fuda-core",
+ "i-slint-backend-testing",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "fuda-core"
 version = "0.1.0"
 dependencies = [

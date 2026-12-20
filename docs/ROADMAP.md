@@ -69,7 +69,7 @@
 - [x] 1-6 `repo/settings.rs`: settings の読み書き（§8.4）。（SPEC §8.4 の全 20 キー定数・型安全な設定 enum／`WindowBounds`／`AppSettings`・SPEC §5.12 準拠の既定値・個別および一括読み書き・バリデーション・単体テスト 3 件を実装し、`command.rs`/`service.rs` の `focus.card_id` 読み書きも `repo::settings` へ共通化済み）
 
 ### app
-- [ ] 1-7 `fuda-app` を作る。`build.rs`、`ui/app.slint`、`ui/theme.slint`（3つの配色、4つの文字の大きさ）、`ui/bridge.slint`。
+- [x] 1-7 `fuda-app` を作る。`build.rs`、`ui/app.slint`、`ui/theme.slint`（3つの配色、4つの文字の大きさ）、`ui/bridge.slint`。（`crates/fuda-app` を workspace に追加し、debug 限定 `with_debug_info(true)` の `build.rs`、SPEC §7.1〜§7.5 の 3 配色・7 カード色・4 文字サイズ・動きトークンを持つ `ui/theme.slint`、`ui/bridge.slint`、`ui/app.slint`、独立ファイル同梱の BIZ UDPゴシック＋`OFL.txt` と `src/fonts.rs`、`src/bridge.rs`、`src/main.rs`、ヘッドレス UI テスト＋フォントテスト 10 件、実機起動・Slint MCP スクリーンショット検証まで完了）
 - [ ] 1-8 全体の配置（§5.1）: サイドバー、中央、右のパネル、状態バー。狭いときの1列表示。
 - [ ] 1-9 サイドバーで画面を切り替える（中身はまだ空でよい。見出しだけ）。Ctrl/⌘+1〜5。
 - [ ] 1-10 `resume.rs`: 前回の画面・カード・ウィンドウの大きさを覚えて戻す。

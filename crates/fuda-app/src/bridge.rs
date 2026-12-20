@@ -1,0 +1,202 @@
+//! Slint の `global Bridge` / `global Theme` と `fuda-core` の型変換・橋渡し（SPEC §9.2, §9.4）。
+
+use fuda_core::{AppSettings, CardColor, FontSize, Place, ResumeView, ThemeKind as CoreThemeKind};
+use slint::ComponentHandle;
+
+use crate::ui::{
+    AppWindow, Bridge, CardColorKind, FontSizeKind, PlaceKind, Theme, ThemeKind as UiThemeKind,
+    ViewKind,
+};
+
+/// `fuda_core::ThemeKind` を Slint の `ThemeKind` へ変換する
+pub const fn to_ui_theme_kind(kind: CoreThemeKind) -> UiThemeKind {
+    match kind {
+        CoreThemeKind::Yasashii => UiThemeKind::Yasashii,
+        CoreThemeKind::Kurai => UiThemeKind::Kurai,
+        CoreThemeKind::Hakkiri => UiThemeKind::Hakkiri,
+    }
+}
+
+/// Slint の `ThemeKind` を `fuda_core::ThemeKind` へ変換する
+pub const fn from_ui_theme_kind(kind: UiThemeKind) -> CoreThemeKind {
+    match kind {
+        UiThemeKind::Yasashii => CoreThemeKind::Yasashii,
+        UiThemeKind::Kurai => CoreThemeKind::Kurai,
+        UiThemeKind::Hakkiri => CoreThemeKind::Hakkiri,
+    }
+}
+
+/// `fuda_core::FontSize` を Slint の `FontSizeKind` へ変換する
+pub const fn to_ui_font_size_kind(size: FontSize) -> FontSizeKind {
+    match size {
+        FontSize::Standard => FontSizeKind::Standard,
+        FontSize::Large => FontSizeKind::Large,
+        FontSize::Xlarge => FontSizeKind::Xlarge,
+        FontSize::Max => FontSizeKind::Max,
+    }
+}
+
+/// Slint の `FontSizeKind` を `fuda_core::FontSize` へ変換する
+pub const fn from_ui_font_size_kind(size: FontSizeKind) -> FontSize {
+    match size {
+        FontSizeKind::Standard => FontSize::Standard,
+        FontSizeKind::Large => FontSize::Large,
+        FontSizeKind::Xlarge => FontSize::Xlarge,
+        FontSizeKind::Max => FontSize::Max,
+    }
+}
+
+/// `fuda_core::CardColor` を Slint の `CardColorKind` へ変換する
+pub const fn to_ui_card_color(color: CardColor) -> CardColorKind {
+    match color {
+        CardColor::None => CardColorKind::None,
+        CardColor::Sora => CardColorKind::Sora,
+        CardColor::Midori => CardColorKind::Midori,
+        CardColor::Suna => CardColorKind::Suna,
+        CardColor::Sakura => CardColorKind::Sakura,
+        CardColor::Fuji => CardColorKind::Fuji,
+        CardColor::Ishi => CardColorKind::Ishi,
+    }
+}
+
+/// Slint の `CardColorKind` を `fuda_core::CardColor` へ変換する
+pub const fn from_ui_card_color(color: CardColorKind) -> CardColor {
+    match color {
+        CardColorKind::None => CardColor::None,
+        CardColorKind::Sora => CardColor::Sora,
+        CardColorKind::Midori => CardColor::Midori,
+        CardColorKind::Suna => CardColor::Suna,
+        CardColorKind::Sakura => CardColor::Sakura,
+        CardColorKind::Fuji => CardColor::Fuji,
+        CardColorKind::Ishi => CardColor::Ishi,
+    }
+}
+
+/// `fuda_core::Place` を Slint の `PlaceKind` へ変換する
+pub const fn to_ui_place_kind(place: Place) -> PlaceKind {
+    match place {
+        Place::Inbox => PlaceKind::Inbox,
+        Place::Tasks => PlaceKind::Tasks,
+        Place::Events => PlaceKind::Events,
+        Place::Notes => PlaceKind::Notes,
+        Place::Board => PlaceKind::Board,
+    }
+}
+
+/// Slint の `PlaceKind` を `fuda_core::Place` へ変換する
+pub const fn from_ui_place_kind(place: PlaceKind) -> Place {
+    match place {
+        PlaceKind::Inbox => Place::Inbox,
+        PlaceKind::Tasks => Place::Tasks,
+        PlaceKind::Events => Place::Events,
+        PlaceKind::Notes => Place::Notes,
+        PlaceKind::Board => Place::Board,
+    }
+}
+
+/// `fuda_core::ResumeView` を Slint の `ViewKind` へ変換する
+pub const fn to_ui_view_kind(view: ResumeView) -> ViewKind {
+    match view {
+        ResumeView::Inbox => ViewKind::Inbox,
+        ResumeView::Tasks => ViewKind::Tasks,
+        ResumeView::Events => ViewKind::Events,
+        ResumeView::Notes => ViewKind::Notes,
+        ResumeView::Board => ViewKind::Board,
+        ResumeView::Focus => ViewKind::Focus,
+        ResumeView::Search => ViewKind::Search,
+        ResumeView::Tidy => ViewKind::Tidy,
+        ResumeView::Settings => ViewKind::Settings,
+    }
+}
+
+/// Slint の `ViewKind` を `fuda_core::ResumeView` へ変換する
+pub const fn from_ui_view_kind(view: ViewKind) -> ResumeView {
+    match view {
+        ViewKind::Inbox => ResumeView::Inbox,
+        ViewKind::Tasks => ResumeView::Tasks,
+        ViewKind::Events => ResumeView::Events,
+        ViewKind::Notes => ResumeView::Notes,
+        ViewKind::Board => ResumeView::Board,
+        ViewKind::Focus => ResumeView::Focus,
+        ViewKind::Search => ResumeView::Search,
+        ViewKind::Tidy => ResumeView::Tidy,
+        ViewKind::Settings => ResumeView::Settings,
+    }
+}
+
+/// `ViewKind` が 5 つの場所のいずれかなら対応する `PlaceKind` を返す
+pub const fn view_to_place_kind(view: ViewKind) -> Option<PlaceKind> {
+    match view {
+        ViewKind::Inbox => Some(PlaceKind::Inbox),
+        ViewKind::Tasks => Some(PlaceKind::Tasks),
+        ViewKind::Events => Some(PlaceKind::Events),
+        ViewKind::Notes => Some(PlaceKind::Notes),
+        ViewKind::Board => Some(PlaceKind::Board),
+        ViewKind::Focus | ViewKind::Search | ViewKind::Tidy | ViewKind::Settings => None,
+    }
+}
+
+/// 画面見出しの日本語ラベルを返す（SPEC §3 用語集・§5.1）
+pub const fn view_title_ja(view: ViewKind) -> &'static str {
+    match view {
+        ViewKind::Inbox => "とりあえず",
+        ViewKind::Tasks => "やること",
+        ViewKind::Events => "予定",
+        ViewKind::Notes => "メモ",
+        ViewKind::Board => "ボード",
+        ViewKind::Focus => "いまの1つ",
+        ViewKind::Search => "さがす",
+        ViewKind::Tidy => "片付けたもの",
+        ViewKind::Settings => "設定",
+    }
+}
+
+/// `AppSettings` の見た目設定（配色・文字の大きさ・動きを減らす）を `global Theme` へ反映する
+pub fn apply_appearance(app: &AppWindow, settings: &AppSettings) {
+    let theme = app.global::<Theme>();
+    theme.set_kind(to_ui_theme_kind(settings.theme));
+    theme.set_font_size_kind(to_ui_font_size_kind(settings.font_size));
+    theme.set_reduce_motion(settings.reduce_motion);
+}
+
+/// 現在の表示画面を `global Bridge` へ反映する
+pub fn apply_current_view(app: &AppWindow, view: ViewKind) {
+    let bridge = app.global::<Bridge>();
+    bridge.set_current_view(view);
+    bridge.set_current_view_title(view_title_ja(view).into());
+    if let Some(place) = view_to_place_kind(view) {
+        bridge.set_current_place(place);
+    }
+}
+
+/// 見た目変更コールバックを `global Theme` へ接続する（設定の DB 永続化は Phase 1-13 で追加）
+pub fn bind_appearance_callbacks(app: &AppWindow) {
+    let bridge = app.global::<Bridge>();
+
+    {
+        let weak = app.as_weak();
+        bridge.on_set_theme(move |kind| {
+            if let Some(window) = weak.upgrade() {
+                window.global::<Theme>().set_kind(kind);
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        bridge.on_set_font_size(move |size| {
+            if let Some(window) = weak.upgrade() {
+                window.global::<Theme>().set_font_size_kind(size);
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        bridge.on_set_reduce_motion(move |reduce| {
+            if let Some(window) = weak.upgrade() {
+                window.global::<Theme>().set_reduce_motion(reduce);
+            }
+        });
+    }
+}
