@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 0-15（Slint 1.19.0 テスト用バックエンド `i-slint-backend-testing` によるヘッドレス UI テスト方式の調査・実装・検証）完了。次は Phase 0-16（Phase 0 の結果を `docs/spike-report.md` にまとめ、SPEC §13 の未決項目を整理する）。
+Phase 0-16（`docs/spike-report.md` 作成・SPEC §13 #1/#2/#5 確定・Phase 0 の全結果と代替策の整理）完了。macOS 先行分の Phase 0 はすべて完了し、次は Phase 1-1（`fuda-core` 作成・`model.rs`）へ進む（Windows 実機確認 7 項目は Windows 環境確保時に実施）。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 0-16（0-1〜0-15 の結果を `docs/spike-report.md` に項目ごとの「できた／できない／回避策」としてまとめ、SPEC §13 の 1・2・5 を整理する）を実施する。
+ROADMAP Phase 1-1（`crates/fuda-core` を作成し、`model.rs` に `Card`, `Step`, `Board`, `Column`, `Place`, `CardColor` 等を実装する。開始前に下記「まだ決まっていないこと・質問」の Phase 1 関連項目も必要に応じて確認する）を実施する。
 
 ## 最後にやったこと
 
-- `i-slint-backend-testing = "=1.19.0"` をルートの `[workspace.dependencies]` と `spike/fuda-spike` の `[dev-dependencies]` に追加した（`Cargo.lock` 既存・新規推移的クレート追加 0 件、リリースバイナリには含まれない）。
-- `spike/fuda-spike/build.rs` で `PROFILE == "debug"` のときのみ `CompilerConfiguration::new().with_debug_info(true)` を有効化し、`SLINT_EMIT_DEBUG_INFO=1` の手動指定なしで `cargo test --workspace` から `ElementHandle` 検索が動作しつつ、`release` ビルドにはデバッグ情報を含めない構成を実装した。
-- `spike/fuda-spike/src/ui_testing_spike.rs`（同期ヘッドレス UI テスト 8 件）と `spike/fuda-spike/tests/ui_event_loop_spike.rs`（イベントループ統合テスト 1 件）を追加し、`cargo fmt --all`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`（73 ユニット + 1 統合テスト、並列および `--test-threads=1` の両方）・`cargo check --workspace --release` がすべて通ることを確認した。
+- Phase 0（`0-1`〜`0-15`、`0-8b` 含む）の全検証結果を `docs/spike-report.md` にまとめた（項目ごとの「できた／できない／回避策」、特に `0-7` フォーカス非奪取・`0-8` 閉鎖後継続・`0-8b` 二重起動防止のできない場合の代替策、依存ライセンス一覧、Phase 1 以降の申し送りを含む）。
+- `docs/SPEC.md` §13 の #5（フォーカスを奪わない方法が実現できない OS・環境でのフォールバック方針）を確定し、Phase 0 の結果（0-6 自作ピッカー、0-9 macOS `UNUserNotificationCenter`、0-10 `auto-launch` 不採用、0-15 `i-slint-backend-testing`）を `docs/SPEC.md`（§5.8 / §9.5 / §9.7 / §11.2 / §13）と `CLAUDE.md` へ反映した。
+- `docs/ROADMAP.md` の `0-16` を完了（`[x]`）とし、テスト・lint・書式チェックが引き続きすべて通ることを確認した。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 0-16（`docs/spike-report.md` まとめ・SPEC §13 #5 確定・Phase 0 技術選定の仕様反映）:
+  - SPEC §13 #5（知らせの窓のフォーカス非奪取がある OS でできない場合）は **SPEC §2 原則 4 を最優先し、フォーカスを奪う窓は出さない** 方針で確定した。非アクティブ最前面表示ができない OS・環境では他アプリ入力中に知らせの窓を自動表示せず、メインウィンドウ上部「いま出ている知らせ」欄＋OS 通知（無音）＋トレイ未確認表示へフォールバックする（macOS は 0-7a で実現確認済み、Windows は 0-7b 実装済み・実機確認予定）。
+  - 0-8（閉鎖後の継続）ができない環境では設定を「アプリを終わる」扱いにし状態バー・設定画面で明示＋次回起動時「閉じているあいだの知らせ（24時間）」で補う。0-8b（二重起動防止）は `fuda.lock` 排他ロックを最優先の防波堤とし、ローカル IPC 失敗時は DB・タイマーを開かず静かに終了する。
+  - Phase 0 の技術選定（0-6: 自作 `PopupWindow`＋`Theme` ピッカー、0-9: macOS `UNUserNotificationCenter` / Win・Linux `notify-rust`、0-10: `auto-launch` 不採用・OS API 直接操作、0-15: `i-slint-backend-testing` 採用）を `docs/SPEC.md` と `CLAUDE.md` に反映した。
 
 - 2026-12-20 Phase 0-15（Slint 1.19.0 テスト用バックエンドによるヘッドレス UI テスト方針の確定）: `i-slint-backend-testing = "=1.19.0"`（`slint` と厳密一致の内部クレート、`[dev-dependencies]` 専用）により、ディスプレイなしの CI 環境でもボタン押下・文字入力・ショートカット・`DragArea`/`DropArea` ドラッグ・`slint::Timer` モック時間発火・全操作要素の a11y 自動監査を自動テストできることを確定した。本番 `fuda-app` では以下の規約を採用する: (1) `build.rs` で `PROFILE == "debug"` のみ `with_debug_info(true)` を有効化する（`slint::slint!` マクロは `build.rs` を通らないため統合テストも `include_modules!()` または `fuda-app` の公開 UI 経由でテストする）、(2) 通常の同期テストは `init_no_event_loop()` を `thread_local!` フラグでスレッド当たり 1 回だけ初期化するラッパー経由で呼び出し（`--test-threads=1` 時の 2 回目 panic 防止）、`mock_elapsed_time` で動的要素ツリー確定と `slint::Timer`（300ms 自動保存／30秒知らせ確認）を実時間待ちなしで検証する、(3) `ElementHandle::find_by_accessible_label` 単独では親 `FocusScope` と子 `Text` の 2 件が一致するため `ElementQuery` で `match_accessible_role` と `match_accessible_label` を必ず併用する、(4) `capture-key-pressed` は子孫フォーカス時のみ発火するためショートカット検証前に要素へフォーカスを当てる、(5) `init_integration_test_with_system_time()` による非同期 `single_click().await` やワーカースレッドからの `invoke_from_event_loop` 検証はプロセスグローバル `EventLoopProxy` 制約のため `tests/*.rs` の独立統合テストに 1 テストとして分離する、(6) IME 変換中表示・他アプリ入力中のフォーカス非奪取・OS 通知・実ピクセル描画／文字切れはテスト用バックエンドでは検証できないため、Slint MCP サーバーおよび手動実機確認と役割分担する。
 - 2026-12-20 依存追加（`spike/fuda-spike` `[dev-dependencies]`）: `i-slint-backend-testing` `=1.19.0`（`GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`、`slint` と同一ライセンス・`Cargo.lock` 既存・新規推移的依存ゼロ・リリースバイナリ非混入）をヘッドレス UI テスト用に `[dev-dependencies]` へ追加。
@@ -89,7 +94,7 @@ ROADMAP Phase 0-16（0-1〜0-15 の結果を `docs/spike-report.md` に項目ご
   - `slint 1.19.0` の間接依存に含まれる `BSL-1.0`（`clipboard-win`, `error-code`）と `Unlicense`（`ksni`）を SPEC §11.2 / `deny.toml` の許可リストへ追加するか。
   - Phase 1 までに判断: `fuda-app` で予定している `directories` クレートも `dirs-sys` → `option-ext`（`MPL-2.0`）へ依存する可能性があるため、OS API／環境変数による保存先解決へ切り替えるか `MPL-2.0` 扱いを決める。
   - （C-4）SPEC §8.3 / §8.5 のボード削除・列削除時のゴミ箱／しまったカードを含む `column_id`（`ON DELETE RESTRICT`）と Undo 設計、最後の 1 ボード削除可否、および `is_done_column`（0 個・複数個）の部分ユニーク制約の整理。
-  - Phase 0-16 / Phase 4 開始時までに統一: 「閉じているあいだの知らせ」の見出し判定を SPEC §8.8 の文言どおり `fire_at <= いま - 2分` にするか、スリープ区間内（`last_checked_at < fire_at < いま`）で到来したものすべてにするかを確定する。
+  - Phase 4 開始時までに統一: 「閉じているあいだの知らせ」の見出し判定を SPEC §8.8 の文言どおり `fire_at <= いま - 2分` にするか、スリープ区間内（`last_checked_at < fire_at < いま`）で到来したものすべてにするかを確定する。
 
 ## わかっている問題
 

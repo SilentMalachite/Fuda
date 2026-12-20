@@ -310,9 +310,9 @@ fuda は **「カード」1種類だけ** を扱います。カードは **必�
 | 6 | ステップ | ○ | ○ | ○ | ○ | ○ |
 | 7 | その他（既定でたたむ） | ○ | ○ | ○ | ○ | ○ |
 
-**日付**: ボタン「今日」「明日」「来週の月曜」「日付を選ぶ」（Slint の `DatePickerPopup`）「なし」。
+**日付**: ボタン「今日」「明日」「来週の月曜」「日付を選ぶ」（Slint の `PopupWindow`＋`Theme` による自作カレンダーピッカー。月曜／日曜はじまり・日本語・祝日・26px・キーボード操作対応。Phase 0-6 で標準 `DatePickerPopup` の制約を確認し差し替え決定）「なし」。
 
-**時刻**: §6.6 の書き方で入力できる欄と、「時刻を選ぶ」（Slint の `TimePickerPopup`、24時間表示）。予定は「はじめ」「おわり」（おわりはなくてよい）と「終日」の切り替え。日付がないときは時刻の欄を出さない。
+**時刻**: §6.6 の書き方で入力できる欄と、「時刻を選ぶ」（Slint の `PopupWindow`＋`Theme` による自作 24時間時刻ピッカー。キーボード操作対応。Phase 0-6 で標準 `TimePickerPopup` の制約を確認し差し替え決定）。予定は「はじめ」「おわり」（おわりはなくてよい）と「終日」の切り替え。日付がないときは時刻の欄を出さない。
 
 **繰り返し**（予定だけ）: 「なし／毎日／毎週／2週間ごと／毎月／毎年」から選ぶ。
 - 毎週・2週間ごと: 曜日を選ぶ（複数可・最低1つ必須で最後の1つは外せない。既定はその予定の日付の曜日）。起点の日と選んだ曜日が一致しない場合は起点の日には出ず、起点の日以降で最初に一致する曜日から始まる。
@@ -1018,12 +1018,12 @@ crates/
 ### 9.5 知らせのしくみ
 
 - `notifier.rs` が `slint::Timer` で 30 秒ごとに `reminder::due(&conn, &clock)` を呼び、出すものがあれば `notice.rs` が知らせの窓を出す・中身を更新する。
-- 知らせの窓は2つ目の Slint の窓（`ui/notice.slint` の `NoticeWindow`）。`always-on-top` を使う。**出すときにフォーカスを奪わない**方法を Phase 0 で確かめる（できない OS があれば、その OS での代わりの方法を spike-report に書く）。
+- 知らせの窓は2つ目の Slint の窓（`ui/notice.slint` の `NoticeWindow`）。`always-on-top` と OS API（macOS は `canBecomeKeyWindow`/`canBecomeMainWindow` 一時抑止＋`orderFrontRegardless()`＋`NSFloatingWindowLevel`、Windows は `WS_EX_NOACTIVATE`＋`SetWindowPos(HWND_TOPMOST, ..., SWP_NOACTIVATE)`）を併用し、**出すときにフォーカスを奪わない**（macOS は Phase 0-7a で実機確認済み、Windows は Phase 0-7b 実装済み・実機確認予定。できない OS・環境での代替策は §13 の 5 および `docs/spike-report.md` を参照）。
 - 知らせの窓の配置は `slint::winit_030` と OS API で対象ディスプレイ（メインウィンドウ表示中はそのディスプレイ、非表示・最小化時はプライマリディスプレイ）の作業領域を取得して決める。最大高さ（作業領域の 60%、かつ作業領域の高さ − 32px 以下）を超えるときは一覧をスクロールし、［全部わかった］を下端に固定する。また、メインのウィンドウ上部の「いま出ている知らせ」欄と状態を同期する。
-- パソコンの通知は `os_notify.rs`（候補: `notify-rust`）。失敗しても知らせの窓は必ず出す（エラーはログだけ）。
-- メインのウィンドウを閉じても、トレイ（`ui/tray.slint` の `SystemTrayIcon`）があるあいだはイベントループを続ける（例: `slint::run_event_loop_until_quit()`。Phase 0 で確認）。
-- 二重起動の防止（`single_instance.rs`）: DB を開く前にデータ保存場所の `fuda.lock` を OS の排他ロック（`std::fs::File::try_lock`）で確保する。すでに動いている場合は、ネットワークソケットを使わずローカル IPC（macOS / Linux は Unix ドメインソケット `fuda.ipc`、Windows は Named Pipe 等。Phase 0-8b で確定）で既存プロセスのウィンドウを手前に出して終了する（応答がない場合も短くリトライして静かに終了し、DB を二重に開かない）。
-- パソコンの起動時に動かす: `login_item.rs`（候補: `auto-launch`）。
+- パソコンの通知は `os_notify.rs`（Phase 0-9 確定: macOS は `objc2-user-notifications` で Apple 公式 `UNUserNotificationCenter` を直接呼び出し［`.app` バンドル必須］、Windows / Linux は `notify-rust`）。失敗しても知らせの窓は必ず出す（エラーはログだけ）。
+- メインのウィンドウを閉じても、トレイ（`ui/tray.slint` の `SystemTrayIcon`、非空 `icon`＋`visible: true` で自動 `keep_alive()`）があるあいだは `ui.show()` / `tray_ui.show()` / `slint::run_event_loop()` でイベントループを続ける（Phase 0-8 確認済み。トレイ非表示中にメインウィンドウを閉じたときは `quit_event_loop()` する）。
+- 二重起動の防止（`single_instance.rs`）: DB を開く前にデータ保存場所の `fuda.lock` を OS の排他ロック（`std::fs::File::try_lock`）で確保する。すでに動いている場合は、ネットワークソケットを使わずローカル IPC（macOS / Linux は非ブロッキング Unix ドメインソケット `fuda.ipc`、Windows は Named Pipe。Phase 0-8b で macOS 実機確認済み・Windows 実装済み）で既存プロセスのウィンドウを手前に出して終了する（応答がない場合も短くリトライして静かに終了し、DB を二重に開かない）。
+- パソコンの起動時に動かす: `login_item.rs`（Phase 0-10 確定: `auto-launch` は `MPL-2.0` 依存等のため不採用。macOS は `SMAppService` 主方式＋`LaunchAgent` plist フォールバック、Windows は `windows-sys` で `HKCU\...\Run`［引用符付き］＋`StartupApproved\Run` を直接操作、Linux は標準ライブラリで XDG autostart）。
 
 ### 9.6 エラー
 
@@ -1038,7 +1038,7 @@ crates/
   - 繰り返し（§8.7）: 月末（1/31 の毎月）、2月29日の毎年、2週間ごと、起点より前の曜日、`until_date`、休み。
   - 知らせ（§8.8）: 前の日の知らせ、1440分前、繰り返しの回ごとの知らせ、「10分後にもう一度」、開き直したときの `showing`、閉じているあいだの知らせ（24時間の境目）、日付を変えたら知らせが出直す。
   - 時刻の入力（§6.6）: 受け付ける書き方の全部と、受け付けない例。
-- app: 画面の動きは、起動して目で確認します。Slint の MCP サーバー（`CLAUDE.md` 参照）が使えるときは、要素ツリーとアクセシビリティ情報、スクリーンショットで確認します。Slint のテスト用バックエンドで UI テストを書けるかは Phase 0 で調べます。
+- app: `i-slint-backend-testing` によるヘッドレス自動 UI テスト（`build.rs` の debug 限定 `with_debug_info(true)`、ボタン押下・入力・ショートカット・ドラッグ・`slint::Timer` モック時間・全操作要素 a11y 監査。Phase 0-15 確定）、Slint の MCP サーバー（要素ツリー・a11y・スクリーンショット）、および実機での目視確認（IME・フォーカス非奪取・OS 通知・スリープ復帰）で役割分担して確認します（詳細は `docs/spike-report.md`）。
 
 ---
 
@@ -1114,7 +1114,7 @@ crates/
 - このアプリのコード: GNU GPLv3（`GPL-3.0-only`）（2026-11-19 決定。ルートに `LICENSE` を配置）。
 - BIZ UDPゴシック: SIL Open Font License 1.1。`GPL-3.0-only` のバイナリへ静的に埋め込む形（`include_bytes!`）は採らず、配布物に独立したファイル（`fonts/` ディレクトリ、集合体／Aggregate）として同梱し、起動時に外部ファイルから読み込む（macOS は `.app/Contents/Resources/fonts/`、Windows は実行ファイル横の `fonts/`）。`OFL.txt` も同ディレクトリに独立ファイルとして同梱し、「このアプリについて」に表示する。
 - 祝日のデータ: 内閣府の「国民の祝日」の CSV を加工して使う。内閣府ホームページの利用規約（CC BY 互換）に従い、「このアプリについて」と README に出典を書く。例: 「祝日: 内閣府『国民の祝日』について（https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html）の CSV を加工して作成」。利用規約の最新の条件は、データを更新するときに確かめる。
-- 依存クレートのライセンスは `cargo deny check licenses` で確認する（`deny.toml` で許可するもの: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, OFL-1.1 と、Slint の `GPL-3.0-only`）。`notify-rust`・`auto-launch` など知らせまわりのクレートも、入れる前に確認する。
+- 依存クレートのライセンスは `cargo deny check licenses` で確認する（`deny.toml` で許可するもの: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, OFL-1.1 と、Slint の `GPL-3.0-only`）。知らせまわりは Phase 0-9 / 0-10 で確認済み（`auto-launch` は `MPL-2.0` 依存のため不採用、macOS 通知・自動起動は許可ライセンスの `objc2-*` 系を使用、`notify-rust` は Windows / Linux のみ使用）。
 - 第三者ライセンスの一覧は `cargo about` などで作り、「このアプリについて」から見られるようにする（Phase 9）。
 
 ---
@@ -1142,16 +1142,16 @@ crates/
 
 ## 13. まだ決まっていないこと
 
-| # | こと | いまの案 | 決める時期 |
+| # | こと | いまの案・決定内容 | 決める時期 |
 |---|---|---|---|
 | 1 | Slint のライセンス | GNU GPLv3（`GPL-3.0-only`） | 決定済み（2026-11-19） |
 | 2 | このアプリのコードのライセンス | GNU GPLv3（`GPL-3.0-only`） | 決定済み（2026-11-19） |
 | 3 | 先に配布する OS | macOS と Windows を同時（どちらかを先にするか） | Phase 9 の前 |
 | 4 | 新しい予定に、知らせを最初から付けておくか | 付けない（自分で足す）。付けるなら設定で「30分前」など | Phase 4 を使ってから |
-| 5 | 知らせの窓のフォーカスを奪わない方法が、ある OS でできなかったとき | Phase 0 の結果で決める | Phase 0 のあと |
+| 5 | 知らせの窓のフォーカスを奪わない方法が、ある OS でできなかったとき | **原則 4 最優先。フォーカスを奪う窓は出さない。** 非アクティブ最前面表示ができない OS・環境では、他アプリ入力中に知らせの窓を自動表示せず、メインウィンドウ上部「いま出ている知らせ」欄＋OS 通知（無音）＋トレイ未確認表示へフォールバックする（macOS は 0-7a で実現確認済み、Windows は 0-7b 実装済み・実機確認予定。詳細は `docs/spike-report.md`） | 決定済み（2026-12-20 / Phase 0-16） |
 | 6 | 共用のパソコン（事業所など）で、人ごとに分けて使うか | MVP ではしない | P3 |
 
-決まったこと（0.2）: アプリ名は **fuda**。「今日」にボードのカードを出すか → 予定の画面（スケジュール帳）が、日付のあるカードを場所をまたいで日付ごとに見せる。やること の一覧には出さない。
+決まったこと（0.2 / Phase 0-16）: アプリ名は **fuda**。「今日」にボードのカードを出すか → 予定の画面（スケジュール帳）が、日付のあるカードを場所をまたいで日付ごとに見せる。やること の一覧には出さない。ライセンスは `GPL-3.0-only`（#1・#2）、フォーカス非奪取不可 OS のフォールバック方針（#5）を確定。
 
 ---
 

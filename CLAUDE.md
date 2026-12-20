@@ -57,10 +57,10 @@
 | さがす の正規化 | `unicode-normalization` | SPEC §8.6 |
 | 保存場所 | `directories` | |
 | ログ | `tracing`、`tracing-subscriber` | |
-| パソコンの通知 | 候補 `notify-rust` | Phase 0（0-9）で確かめてから決める |
-| 起動時に動かす | 候補 `auto-launch` | Phase 0（0-10）で確かめてから決める |
+| パソコンの通知 | macOS: `objc2-user-notifications`（`UNUserNotificationCenter`）、Win/Linux: `notify-rust` | Phase 0-9 で確定（macOS は `.app` バンドル必須） |
+| 起動時に動かす | macOS: `objc2-service-management`（`SMAppService`）＋`LaunchAgent`、Win: `windows-sys`、Linux: XDG autostart | Phase 0-10 で確定（`auto-launch` は `MPL-2.0` 依存等のため不採用） |
 
-- トレイは Slint の `SystemTrayIcon`、日付・時刻の選択は `DatePickerPopup` / `TimePickerPopup` を使う（別のクレートを足さない）。
+- トレイは Slint の `SystemTrayIcon` を使う。日付・時刻の選択は Phase 0-6 の結果に基づき、外部クレートを足さず Slint の `PopupWindow`＋`Theme` で自作する（標準 `DatePickerPopup` / `TimePickerPopup` は日本語・月曜はじまり・26px・キーボード操作の要件を満たせないため）。
 - バージョンは `cargo add` で入れる（そのときの最新）。`Cargo.lock` はコミットする。
 - **依存を増やすときは**、理由を PROGRESS.md の「決まったこと」に1行書く。ライセンスは MIT / Apache-2.0 / BSD / ISC / Zlib / Unicode 系 に限る。
 - Rust は edition 2024。`rust-toolchain.toml` で stable を固定する（Slint の必要とする版以上）。
