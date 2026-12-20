@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-2（C-4 確定・`0001_init.sql`・`db.rs` 実装・初期ボード作成）完了。次は Phase 1-3（`dates.rs`: `Clock` トレイトと日付表示の言葉）へ進む。
+Phase 1-3（`dates.rs`: `Clock` トレイト・日付／時刻変換・日本語表示ヘルパー）完了。次は Phase 1-4（`repo/` と `service.rs` の最初のもの・SPEC §8.5 の不変条件 1〜4, 8〜10 のテスト）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-3（`crates/fuda-core/src/dates.rs` に `Clock` トレイトと「今日」「明日」「11月25日（水）」等の表示用の言葉［SPEC §6.6］およびテストを実装する）を実施する。
+ROADMAP Phase 1-4（`crates/fuda-core/src/repo/` と `service.rs` の最初のもの：カードを作る、文字を変える、場所を移す、ゴミ箱へ入れる／戻す、並べ替え、および SPEC §8.5 の不変条件 1〜4・8〜10 のテスト）を実施する。
 
 ## 最後にやったこと
 
-- C-4（ボード削除・列削除・`is_done_column` 制約）を整理・確定し、`docs/SPEC.md`（§5.6 / §8.3 / §8.5）へ反映した。
-- `crates/fuda-core/src/migrations/0001_init.sql`（9 テーブル・9 インデックス、`idx_columns_one_done_per_board` を含む）と `crates/fuda-core/src/db.rs`（`open_file` / `open_in_memory` / `apply_pragmas` / `run_migrations` / `ensure_default_board`）、`error.rs` の DB・IO・マイグレーションエラー、単体テスト 5 件を実装した。
-- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` が通ることを確認し、`docs/ROADMAP.md` の `1-2` を完了（`[x]`）にした。
+- ルート `Cargo.toml` と `crates/fuda-core/Cargo.toml` に `chrono` 0.4.45（`MIT OR Apache-2.0`、既存 `Cargo.lock` と同一）を追加した。
+- `crates/fuda-core/src/dates.rs` に `Clock` トレイト（`SystemClock` / `FixedClock` / `OffsetClock`）、厳密な `'YYYY-MM-DD'`・`'HH:MM'`・`'YYYY-MM-DD HH:MM'` パース／整形、SPEC §6.6・§5.4 の日本語表示関数（`format_date_relative`, `format_date_absolute`, `format_day_in_month`, `format_date_range`, `format_when_text`）および週計算ヘルパー、単体テスト 5 件を実装した。
+- `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` が通ることを確認し、`docs/ROADMAP.md` の `1-3` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-3（`dates.rs` と `Clock` 設計）:
+  - テスト用の `FixedClock` に加え、`dev-clock`（`FUDA_FAKE_NOW`）向けに指定時刻から実時間に合わせて進む `OffsetClock` を `dates.rs` に用意した。`Local::now()` は `SystemClock` と `OffsetClock` の内部に閉じ込め、他のコア処理は必ず `&dyn Clock`（または `C: Clock`）経由で時刻を受け取る。
+  - `format_date_relative` は年またぎの「明日」「昨日」（例: 12/31 基準の 1/1 は「明日」）を年判定より先に判定し、それ以外は同年「11月25日（水）」・別年「2027年1月5日（火）」とした（SPEC §6.6）。
+  - 依存追加（`[workspace.dependencies]` および `crates/fuda-core`）: `chrono` 0.4.45（`MIT OR Apache-2.0`、既存 `Cargo.lock` と同一で新規推移的依存ゼロ）。
 
 - 2026-12-20 Phase 1-2（C-4 確定・`0001_init.sql`・`db.rs` 実装）:
   - （C-4 確定）`columns.is_done_column` は `CREATE UNIQUE INDEX idx_columns_one_done_per_board ON columns(board_id) WHERE is_done_column = 1;` で 1 ボード最大 1 列（0 個または 1 個）に制限した。できた列がないボードへ「できた」のやることカードを移すときは、いちばん左の列へ入れ `done_at` を外す（元に戻すで復元）。

@@ -11,6 +11,7 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+chrono = "0.4.45"
 i-slint-backend-testing = "=1.19.0"
 notify-rust = "4.19.0"
 raw-window-handle = "0.6.2"

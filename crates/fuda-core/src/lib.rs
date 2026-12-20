@@ -4,9 +4,12 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod dates;
 pub mod db;
 pub mod error;
 pub mod model;
+
+pub use dates::{Clock, FixedClock, OffsetClock, SystemClock};
 
 pub use error::{CoreError, CoreResult};
 pub use model::{
