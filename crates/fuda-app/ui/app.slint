@@ -5,6 +5,7 @@ import { Bridge, PlaceKind, ViewKind, CardRow } from "bridge.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { DetailPanel } from "components/detail_panel.slint";
 import { StatusBar } from "components/status_bar.slint";
+import { SettingsView } from "views/settings_view.slint";
 
 export { Theme, ThemeKind, FontSizeKind, CardColorKind, Bridge, PlaceKind, ViewKind, CardRow }
 
@@ -127,7 +128,11 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                         }
 
-                        Rectangle {
+                        if Bridge.current-view == ViewKind.settings: SettingsView {
+                            vertical-stretch: 1;
+                        }
+
+                        if Bridge.current-view != ViewKind.settings: Rectangle {
                             vertical-stretch: 1;
                             background: Theme.surface;
                             border-radius: Theme.radius;

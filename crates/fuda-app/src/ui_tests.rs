@@ -13,8 +13,8 @@ use fuda_core::{
     ThemeKind as CoreThemeKind, db,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use slint::platform::{Key, WindowEvent};
-use slint::{Color, ComponentHandle, PhysicalSize, SharedString};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{Color, ComponentHandle, LogicalPosition, PhysicalSize, SharedString};
 
 use crate::autosave::AutosaveController;
 use crate::bridge::{
@@ -25,6 +25,7 @@ use crate::bridge::{
     to_ui_view_kind, view_title_ja, view_to_place_kind,
 };
 use crate::history::History;
+use crate::resume;
 use crate::ui::{AppWindow, Bridge, CardColorKind, FontSizeKind, Theme, ThemeKind, ViewKind};
 
 /// テスト用バックエンドをスレッドごとに 1 回だけ初期化する（Phase 0-15 確定規約）
@@ -278,7 +279,8 @@ fn bridge_callbacks_update_theme_and_enum_roundtrips() {
     );
     assert!(!app.global::<Theme>().get_reduce_motion());
 
-    bind_appearance_callbacks(&app);
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, Rc::clone(&rt.conn));
     let bridge = app.global::<Bridge>();
     bridge.invoke_set_theme(ThemeKind::Hakkiri);
     bridge.invoke_set_font_size(FontSizeKind::Max);
@@ -290,6 +292,15 @@ fn bridge_callbacks_update_theme_and_enum_roundtrips() {
         FontSizeKind::Max
     );
     assert!(app.global::<Theme>().get_reduce_motion());
+    assert_eq!(
+        settings::get_theme(&rt.conn.borrow()).unwrap(),
+        CoreThemeKind::Hakkiri
+    );
+    assert_eq!(
+        settings::get_font_size(&rt.conn.borrow()).unwrap(),
+        FontSize::Max
+    );
+    assert!(settings::get_reduce_motion(&rt.conn.borrow()).unwrap());
 
     // 画面見出しと場所の同期
     apply_current_view(&app, ViewKind::Events);
@@ -879,4 +890,288 @@ fn history_shortcuts_and_status_bar_undo_button_update_db_and_ui() {
             .title,
         "買い物（牛乳）"
     );
+}
+
+#[test]
+fn settings_appearance_updates_theme_persists_to_db_and_restores_without_undo() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, Rc::clone(&rt.conn));
+    bind_navigation_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
+    bind_layout_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
+    bind_history_callbacks(
+        &app,
+        Rc::clone(&rt.conn),
+        Rc::clone(&rt.history),
+        Rc::clone(&rt.autosave),
+    );
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    // サイドバーから「設定」画面へ移る
+    let settings_tab = find_single_by_role_and_label(&app, AccessibleRole::Tab, "設定");
+    settings_tab.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    // 「見た目」まとまりと 3 項目見出しが表示されていること
+    for heading in ["見た目", "文字の大きさ", "配色", "動きを減らす"] {
+        assert!(
+            ElementQuery::from_root(&app)
+                .match_accessible_role(AccessibleRole::Text)
+                .match_accessible_label(heading)
+                .find_first()
+                .is_some(),
+            "設定画面に見出し '{heading}' が見つかりません"
+        );
+    }
+
+    // 初期選択（SPEC §5.12 既定値: 標準・やさしい・オン）
+    let initial_checks = [
+        ("文字の大きさ：標準（16px）", true),
+        ("文字の大きさ：大（18px）", false),
+        ("文字の大きさ：特大（22px）", false),
+        ("文字の大きさ：最大（26px）", false),
+        ("配色：やさしい", true),
+        ("配色：くらい", false),
+        ("配色：はっきり", false),
+        ("動きを減らす：オン", true),
+        ("動きを減らす：オフ", false),
+    ];
+    for (label, expected_checked) in initial_checks {
+        let radio = find_single_by_role_and_label(&app, AccessibleRole::RadioButton, label);
+        assert_eq!(radio.accessible_enabled(), Some(true));
+        assert_eq!(radio.accessible_checkable(), Some(true));
+        assert_eq!(radio.accessible_checked(), Some(expected_checked));
+    }
+
+    // a11y 操作で「最大（26px）」「くらい」「オフ」へ切替（即時反映＋DB 永続化）
+    find_single_by_role_and_label(
+        &app,
+        AccessibleRole::RadioButton,
+        "文字の大きさ：最大（26px）",
+    )
+    .invoke_accessible_default_action();
+    find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "配色：くらい")
+        .invoke_accessible_default_action();
+    find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "動きを減らす：オフ")
+        .invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    let theme = app.global::<Theme>();
+    assert_eq!(theme.get_font_size_kind(), FontSizeKind::Max);
+    assert!((theme.get_font_base() - 26.0).abs() < 0.01);
+    assert_eq!(theme.get_kind(), ThemeKind::Kurai);
+    assert_eq!(theme.get_bg(), rgb(0x1C, 0x24, 0x22));
+    assert!(!theme.get_reduce_motion());
+    assert_eq!(theme.get_motion_duration(), 150);
+
+    {
+        let db = rt.conn.borrow();
+        assert_eq!(settings::get_font_size(&db).unwrap(), FontSize::Max);
+        assert_eq!(settings::get_theme(&db).unwrap(), CoreThemeKind::Kurai);
+        assert!(!settings::get_reduce_motion(&db).unwrap());
+    }
+
+    // さらに「大（18px）」「はっきり」「オン」へ切替
+    find_single_by_role_and_label(
+        &app,
+        AccessibleRole::RadioButton,
+        "文字の大きさ：大（18px）",
+    )
+    .invoke_accessible_default_action();
+    find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "配色：はっきり")
+        .invoke_accessible_default_action();
+    find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "動きを減らす：オン")
+        .invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    assert_eq!(theme.get_font_size_kind(), FontSizeKind::Large);
+    assert_eq!(theme.get_kind(), ThemeKind::Hakkiri);
+    assert!(theme.get_reduce_motion());
+    assert_eq!(theme.get_motion_duration(), 0);
+
+    // SPEC §6.4: 設定変更は「元に戻す」の対象にしない
+    assert!(!rt.history.borrow().can_undo());
+    assert!(!app.global::<Bridge>().get_status_can_undo());
+
+    // 別ウィンドウへ DB から再起動復元すると見た目設定と設定画面の選択状態が戻る
+    let restarted = AppWindow::new().expect("再起動後 AppWindow の生成に失敗");
+    resume::restore_on_startup(&restarted, &rt.conn.borrow()).unwrap();
+    restarted.window().set_size(PhysicalSize::new(1280, 800));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    let restored_theme = restarted.global::<Theme>();
+    assert_eq!(restored_theme.get_font_size_kind(), FontSizeKind::Large);
+    assert_eq!(restored_theme.get_kind(), ThemeKind::Hakkiri);
+    assert!(restored_theme.get_reduce_motion());
+    assert_eq!(
+        restarted.global::<Bridge>().get_current_view(),
+        ViewKind::Settings
+    );
+    assert_eq!(
+        find_single_by_role_and_label(
+            &restarted,
+            AccessibleRole::RadioButton,
+            "文字の大きさ：大（18px）",
+        )
+        .accessible_checked(),
+        Some(true)
+    );
+    assert_eq!(
+        find_single_by_role_and_label(&restarted, AccessibleRole::RadioButton, "配色：はっきり")
+            .accessible_checked(),
+        Some(true)
+    );
+    assert_eq!(
+        find_single_by_role_and_label(
+            &restarted,
+            AccessibleRole::RadioButton,
+            "動きを減らす：オン",
+        )
+        .accessible_checked(),
+        Some(true)
+    );
+}
+
+#[test]
+fn settings_appearance_stays_accessible_and_in_bounds_at_min_size_and_max_font() {
+    ensure_testing_backend_initialized();
+    let app = AppWindow::new().expect("AppWindow の生成に失敗");
+    let rt = setup_test_runtime(&app);
+    bind_appearance_callbacks(&app, Rc::clone(&rt.conn));
+    bind_navigation_callbacks(&app, Rc::clone(&rt.conn), Rc::clone(&rt.autosave));
+    apply_current_view(&app, ViewKind::Settings);
+
+    // 1. 既定ウィンドウ（1280×800）× 最大（26px）では 9 選択肢すべてが一画面内に収まること
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    app.global::<Bridge>()
+        .invoke_set_font_size(FontSizeKind::Max);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+    let wide_radios = ElementQuery::from_root(&app)
+        .match_accessible_role(AccessibleRole::RadioButton)
+        .find_all();
+    assert_eq!(
+        wide_radios.len(),
+        9,
+        "1280×800・最大 26px では 9 選択肢すべてが見えるべき"
+    );
+    for radio in &wide_radios {
+        let label = radio
+            .accessible_label()
+            .expect("ラジオボタンに accessible-label がありません");
+        assert_within_window(radio, 1280.0, 800.0, &label);
+    }
+
+    // 2. 最小サイズ（960×640）× 最大（26px）× 3 配色すべてで横溢れ・重なりなく、
+    //    縦スクロールで下部の「動きを減らす」まで到達・操作できること
+    app.window().set_size(PhysicalSize::new(960, 640));
+
+    let rows: [&[&str]; 4] = [
+        &["文字の大きさ：標準（16px）", "文字の大きさ：大（18px）"],
+        &["文字の大きさ：特大（22px）", "文字の大きさ：最大（26px）"],
+        &["配色：やさしい", "配色：くらい", "配色：はっきり"],
+        &["動きを減らす：オン", "動きを減らす：オフ"],
+    ];
+
+    for palette in [ThemeKind::Yasashii, ThemeKind::Kurai, ThemeKind::Hakkiri] {
+        app.global::<Bridge>().invoke_set_theme(palette);
+        // 先頭へ戻してから上部の行を検査
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(500.0, 300.0),
+            delta_x: 0.0,
+            delta_y: 600.0,
+        });
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+        let mut prev_row_bottom = -1.0_f32;
+        for row in &rows[..3] {
+            let mut prev_right = -1.0_f32;
+            let mut row_bottom = 0.0_f32;
+            for label in *row {
+                let btn = find_single_by_role_and_label(&app, AccessibleRole::RadioButton, label);
+                assert_eq!(btn.accessible_enabled(), Some(true));
+                assert_eq!(btn.accessible_checkable(), Some(true));
+                let pos = btn.absolute_position();
+                let size = btn.size();
+                assert!(
+                    size.width >= 44.0 && size.height >= 44.0,
+                    "選択肢 '{label}' ({palette:?}) が 44×44px 未満です: {size:?}"
+                );
+                assert!(
+                    pos.x >= -0.5 && pos.x + size.width <= 960.0 + 1.0,
+                    "選択肢 '{label}' ({palette:?}) が横方向にはみ出しています: x={}, width={}",
+                    pos.x,
+                    size.width
+                );
+                assert!(
+                    pos.x >= prev_right - 0.5,
+                    "選択肢 '{label}' が左隣と重なっています: x={}, prev_right={prev_right}",
+                    pos.x
+                );
+                assert!(
+                    pos.y >= prev_row_bottom - 0.5,
+                    "選択肢 '{label}' が上の行と重なっています: y={}, prev_row_bottom={prev_row_bottom}",
+                    pos.y
+                );
+                prev_right = pos.x + size.width;
+                row_bottom = row_bottom.max(pos.y + size.height);
+            }
+            prev_row_bottom = row_bottom;
+        }
+
+        // 下方向へスクロールして「動きを減らす」の 2 選択肢を表示・検証する
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(500.0, 300.0),
+            delta_x: 0.0,
+            delta_y: -600.0,
+        });
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+        let mut prev_right = -1.0_f32;
+        for label in rows[3] {
+            let btn = find_single_by_role_and_label(&app, AccessibleRole::RadioButton, label);
+            assert_eq!(btn.accessible_enabled(), Some(true));
+            assert_eq!(btn.accessible_checkable(), Some(true));
+            let pos = btn.absolute_position();
+            let size = btn.size();
+            assert!(
+                size.width >= 44.0 && size.height >= 44.0,
+                "選択肢 '{label}' ({palette:?}) が 44×44px 未満です: {size:?}"
+            );
+            assert!(
+                pos.x >= -0.5 && pos.x + size.width <= 960.0 + 1.0,
+                "選択肢 '{label}' ({palette:?}) が横方向にはみ出しています: x={}, width={}",
+                pos.x,
+                size.width
+            );
+            assert!(
+                pos.x >= prev_right - 0.5,
+                "選択肢 '{label}' が左隣と重なっています: x={}, prev_right={prev_right}",
+                pos.x
+            );
+            prev_right = pos.x + size.width;
+        }
+    }
+
+    // 3. キーボード操作（クリックでフォーカス → Space / Enter）で ChoiceButton を切り替えられること
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    let kurai_btn =
+        find_single_by_role_and_label(&app, AccessibleRole::RadioButton, "配色：くらい");
+    kurai_btn.mock_single_click(PointerEventButton::Left);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Kurai);
+
+    // フォーカスが残ったボタンを別テーマへ戻してから Space / Enter で再選択できること
+    app.global::<Theme>().set_kind(ThemeKind::Yasashii);
+    dispatch_key_tap(app.window(), " ");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Kurai);
+
+    app.global::<Theme>().set_kind(ThemeKind::Yasashii);
+    dispatch_key_tap(app.window(), Key::Return);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    assert_eq!(app.global::<Theme>().get_kind(), ThemeKind::Kurai);
 }

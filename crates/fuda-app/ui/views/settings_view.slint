@@ -1,0 +1,206 @@
+// 設定画面（SPEC §5.12: Phase 1-13 は「見た目」セクションのみ実装。変更すると即座に反映、「適用」ボタンなし）
+import { ScrollView } from "std-widgets.slint";
+import { Theme, ThemeKind, FontSizeKind } from "../theme.slint";
+import { Bridge } from "../bridge.slint";
+import { ChoiceButton } from "../components/choice_button.slint";
+
+export component SettingsView inherits Rectangle {
+    background: transparent;
+
+    // 狭い幅または文字「特大」以上のときは 4 択を 2×2 に折り返して 960×640・最大 26px でも横溢れを防ぐ
+    private property <bool> compact-choices:
+        self.width < Theme.settings-wide-row-width || Theme.is-xlarge-or-more;
+
+    scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: scroll.visible-width;
+            spacing: Theme.space-4;
+            alignment: start;
+
+            // まとまり: 見た目（SPEC §5.12）
+            Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.radius;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-4;
+                    alignment: start;
+
+                    Text {
+                        text: @tr("見た目");
+                        font-size: Theme.font-subheading;
+                        font-weight: 700;
+                        color: Theme.text;
+                        line-height-factor: Theme.line-height;
+                        wrap: word-wrap;
+                    }
+
+                    // 1. 文字の大きさ（標準 16px / 大 18px / 特大 22px / 最大 26px）
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+
+                        Text {
+                            text: @tr("文字の大きさ");
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            color: Theme.text;
+                            line-height-factor: Theme.line-height;
+                            wrap: word-wrap;
+                        }
+
+                        if !root.compact-choices: HorizontalLayout {
+                            spacing: Theme.space-2;
+
+                            ChoiceButton {
+                                label: @tr("標準（16px）");
+                                a11y-label: @tr("文字の大きさ：標準（16px）");
+                                selected: Theme.font-size-kind == FontSizeKind.standard;
+                                clicked => { Bridge.set-font-size(FontSizeKind.standard); }
+                            }
+                            ChoiceButton {
+                                label: @tr("大（18px）");
+                                a11y-label: @tr("文字の大きさ：大（18px）");
+                                selected: Theme.font-size-kind == FontSizeKind.large;
+                                clicked => { Bridge.set-font-size(FontSizeKind.large); }
+                            }
+                            ChoiceButton {
+                                label: @tr("特大（22px）");
+                                a11y-label: @tr("文字の大きさ：特大（22px）");
+                                selected: Theme.font-size-kind == FontSizeKind.xlarge;
+                                clicked => { Bridge.set-font-size(FontSizeKind.xlarge); }
+                            }
+                            ChoiceButton {
+                                label: @tr("最大（26px）");
+                                a11y-label: @tr("文字の大きさ：最大（26px）");
+                                selected: Theme.font-size-kind == FontSizeKind.max;
+                                clicked => { Bridge.set-font-size(FontSizeKind.max); }
+                            }
+                        }
+
+                        if root.compact-choices: VerticalLayout {
+                            spacing: Theme.space-2;
+
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+
+                                ChoiceButton {
+                                    label: @tr("標準（16px）");
+                                    a11y-label: @tr("文字の大きさ：標準（16px）");
+                                    selected: Theme.font-size-kind == FontSizeKind.standard;
+                                    clicked => { Bridge.set-font-size(FontSizeKind.standard); }
+                                }
+                                ChoiceButton {
+                                    label: @tr("大（18px）");
+                                    a11y-label: @tr("文字の大きさ：大（18px）");
+                                    selected: Theme.font-size-kind == FontSizeKind.large;
+                                    clicked => { Bridge.set-font-size(FontSizeKind.large); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+
+                                ChoiceButton {
+                                    label: @tr("特大（22px）");
+                                    a11y-label: @tr("文字の大きさ：特大（22px）");
+                                    selected: Theme.font-size-kind == FontSizeKind.xlarge;
+                                    clicked => { Bridge.set-font-size(FontSizeKind.xlarge); }
+                                }
+                                ChoiceButton {
+                                    label: @tr("最大（26px）");
+                                    a11y-label: @tr("文字の大きさ：最大（26px）");
+                                    selected: Theme.font-size-kind == FontSizeKind.max;
+                                    clicked => { Bridge.set-font-size(FontSizeKind.max); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: Theme.border-width;
+                        background: Theme.border;
+                    }
+
+                    // 2. 配色（やさしい / くらい / はっきり）
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+
+                        Text {
+                            text: @tr("配色");
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            color: Theme.text;
+                            line-height-factor: Theme.line-height;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+
+                            ChoiceButton {
+                                label: @tr("やさしい");
+                                a11y-label: @tr("配色：やさしい");
+                                selected: Theme.kind == ThemeKind.yasashii;
+                                clicked => { Bridge.set-theme(ThemeKind.yasashii); }
+                            }
+                            ChoiceButton {
+                                label: @tr("くらい");
+                                a11y-label: @tr("配色：くらい");
+                                selected: Theme.kind == ThemeKind.kurai;
+                                clicked => { Bridge.set-theme(ThemeKind.kurai); }
+                            }
+                            ChoiceButton {
+                                label: @tr("はっきり");
+                                a11y-label: @tr("配色：はっきり");
+                                selected: Theme.kind == ThemeKind.hakkiri;
+                                clicked => { Bridge.set-theme(ThemeKind.hakkiri); }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: Theme.border-width;
+                        background: Theme.border;
+                    }
+
+                    // 3. 動きを減らす（オン / オフ、既定オン）
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+
+                        Text {
+                            text: @tr("動きを減らす");
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            color: Theme.text;
+                            line-height-factor: Theme.line-height;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+
+                            ChoiceButton {
+                                label: @tr("オン");
+                                a11y-label: @tr("動きを減らす：オン");
+                                selected: Theme.reduce-motion;
+                                clicked => { Bridge.set-reduce-motion(true); }
+                            }
+                            ChoiceButton {
+                                label: @tr("オフ");
+                                a11y-label: @tr("動きを減らす：オフ");
+                                selected: !Theme.reduce-motion;
+                                clicked => { Bridge.set-reduce-motion(false); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -228,6 +228,10 @@ mod tests {
                 include_str!("../ui/components/button.slint"),
             ),
             (
+                "ui/components/choice_button.slint",
+                include_str!("../ui/components/choice_button.slint"),
+            ),
+            (
                 "ui/components/sidebar.slint",
                 include_str!("../ui/components/sidebar.slint"),
             ),
@@ -238,6 +242,10 @@ mod tests {
             (
                 "ui/components/status_bar.slint",
                 include_str!("../ui/components/status_bar.slint"),
+            ),
+            (
+                "ui/views/settings_view.slint",
+                include_str!("../ui/views/settings_view.slint"),
             ),
         ] {
             assert!(

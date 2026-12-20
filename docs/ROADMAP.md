@@ -75,7 +75,7 @@
 - [x] 1-10 `resume.rs`: 前回の画面・カード・ウィンドウの大きさを覚えて戻す。（データ保存先は OS 標準の環境変数による直接解決［`FUDA_DATA_DIR` 上書き対応、`directories` 不使用で `MPL-2.0` 回避］に確定して SPEC §8.1 / `CLAUDE.md` へ反映。`crates/fuda-app/src/resume.rs` と `main.rs`/`bridge.rs` 連携、Retina 論理寸法正規化・削除済み `resume.card_id` の自動片付け・単体テスト 4 件および隔離 `FUDA_DATA_DIR` での実プロセス 2 回起動復元検証まで完了）
 - [x] 1-11 `history.rs`: 元に戻す／やり直す（Ctrl/⌘+Z, Ctrl/⌘+Shift+Z）。状態バーの［元に戻す］。（`crates/fuda-app/src/history.rs` に最大 100 操作の `History` スタックとテキスト連続編集まとめを実装し、`ui/app.slint`・`ui/bridge.slint` に `Ctrl/⌘+Z`・`Ctrl/⌘+Shift+Z`・Windows `Ctrl+Y`［文字入力欄編集中 `text-input-editing` 優先ガード付き］、`src/bridge.rs` に `record_command`・`bind_history_callbacks`［状態バー［元に戻す］と開いているカードの整合同期］を実装、単体・UI テスト 5 件追加・全 132 件通過）
 - [x] 1-12 `autosave.rs`: 300ms 待って保存する しくみ。状態バーの「保存済み」。（`crates/fuda-app/src/autosave.rs` に `slint::Timer` 300ms 単発デバウンス・1 欄 1 単位の `Command` まとめ・1 秒以上時のみの「保存中…」判定・失敗時の下書き保護を実装し、`bridge.rs`/`resume.rs`/`main.rs` へ画面切替・カード開閉・Undo/Redo・アプリ終了時の確実フラッシュを接続、モック時間テスト 4 件追加・全 136 件通過）
-- [ ] 1-13 設定画面の「見た目」だけ: 文字の大きさ、配色、動きを減らす（§5.12）。
+- [x] 1-13 設定画面の「見た目」だけ: 文字の大きさ、配色、動きを減らす（§5.12）。（共通選択部品 `ui/components/choice_button.slint` と設定画面 `ui/views/settings_view.slint` を実装して `ui/app.slint` へ組み込み、`bridge::bind_appearance_callbacks` で `Theme` 即時反映＋`settings` DB 永続化［元に戻す対象外］を接続。ヘッドレス UI テスト 2 件追加［960×640×最大 26px×3 配色・縦スクロール・Space/Enter 操作・再起動復元］、全 138 テスト通過、実プロセス 2 回起動＋Slint MCP で 3 配色・26px・a11y・スクリーンショット・再起動復元を確認し、Phase 1 完了条件をすべて満たした）
 
 **完了条件**
 - 空の画面を行き来でき、アプリを開き直すと同じ画面・同じウィンドウの大きさに戻る。

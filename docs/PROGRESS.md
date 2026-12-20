@@ -7,19 +7,24 @@
 
 ## いまの状態（1行）
 
-Phase 1-12（`autosave.rs`: `slint::Timer` 300ms 自動保存・1 欄 1 単位の Undo まとめ・状態バー「保存済み」・終了／切替時フラッシュ）完了。次は Phase 1 最後のタスク 1-13（設定画面の「見た目」: 文字の大きさ・配色・動きを減らす、§5.12）へ進む。
+Phase 1（1-1〜1-13）完了。設定画面の「見た目」（文字の大きさ・配色・動きを減らす）と DB 永続化・再起動復元まで実装・実機 MCP 検証を終え、Phase 1 完了条件をすべて満たした。次は Phase 2-1（書く欄の部品）へ進む。
 
 ## 次にやること（1つだけ）
 
-ROADMAP Phase 1-13（設定画面の「見た目」だけ：文字の大きさ［標準/大/特大/最大］・配色［やさしい/くらい/はっきり］・動きを減らす［オン/オフ］を実装し、変更即反映＋DB 永続化＋再起動復元と Phase 1 完了条件の最終確認を行う）を実施する。
+ROADMAP Phase 2-1（書く欄の部品: Enter で追加、カーソルは残る、日本語入力の確定 Enter で追加しない）を実施する。
 
 ## 最後にやったこと
 
-- `crates/fuda-app/src/autosave.rs` に `AutosaveController`（`slint::Timer` の 300ms 単発デバウンス、同じ欄の連続自動保存を 1 つの `Command::UpdateCardText` へ集約して欄離脱／別カード切替／終了時に 1 単位で `History` へ積む仕組み、元値復帰時の空履歴抑止、保存失敗時の下書き保持と状態バーエラー通知、1 秒以上時のみ「保存中…」表示のしきい値関数）とモック時間テスト 4 件を実装した。
-- `crates/fuda-app/src/bridge.rs`・`src/resume.rs`・`src/main.rs` へ `AutosaveController` を接続し、画面切替・カード開閉・Undo/Redo・ウィンドウ閉鎖要求・`app.run()` 終了直後に未保存入力を取りこぼしなくフラッシュする経路を整備した。
-- `cargo fmt`・`cargo clippy -D warnings`・`cargo test --workspace`（全 136 件）通過を確認し、`docs/ROADMAP.md` の `1-12` を完了（`[x]`）にした。
+- 共通選択部品 `crates/fuda-app/ui/components/choice_button.slint`（`FocusScope` 自作・44px 以上・3px フォーカス枠・`border-control`・太字＋下部アクセント下線の非色覚区別・`radio-button` a11y 契約・Enter/Space 対応）と設定画面 `crates/fuda-app/ui/views/settings_view.slint`（SPEC §5.12「見た目」3 項目: 文字の大きさ 4 択・配色 3 択・動きを減らす 2 択、「適用」ボタンなし、`ScrollView` 対応＋幅狭／特大以上での 2×2 折り返し）を実装し、`ui/app.slint`・`ui/theme.slint` へ組み込んだ。
+- `crates/fuda-app/src/bridge.rs` の `bind_appearance_callbacks` と `src/main.rs` を拡張し、見た目設定変更時に `Theme` 即時反映＋`fuda_core::repo::settings` への DB 永続化（SPEC §6.4 どおり元に戻す履歴には積まない）を接続、`src/fonts.rs` の `.ttf` 埋め込み禁止検査および `src/ui_tests.rs` の設定・スクロール・キーボード・再起動復元テスト 2 件を追加した。
+- `cargo fmt --all`・`cargo clippy --workspace --all-targets -- -D warnings`（警告 0）・`cargo test --workspace`（全 138 件）通過と、隔離 `FUDA_DATA_DIR` での実プロセス 2 回起動＋Slint MCP による 3 配色・最大 26px スクリーンショット・a11y・再起動復元を確認し、`docs/ROADMAP.md` の `1-13` を完了（`[x]`）にした。
 
 ## 決まったこと（日付つき。新しいものを上に）
+
+- 2026-12-20 Phase 1-13（設定画面の「見た目」UI と共通 `ChoiceButton` 設計）:
+  - 排他選択ボタンを `ui/components/choice_button.slint` として共通化し、`accessible-role: radio-button`・`accessible-enabled`・`accessible-checkable`・`accessible-checked`・`accessible-action-default`・Enter/Space キー操作・太字＋下部アクセント下線（3px フォーカス枠内側配置）を標準化した（Phase 2 以降の日付 3 択・設定の他項目でも再利用する）。
+  - 設定画面の各選択ボタンは将来項目が増えても読み上げ名が重複しないよう、`a11y-label` に「項目名：選択肢」（例: `動きを減らす：オン`）を付与した。
+  - 4 択の「文字の大きさ」は 960×640・最大 26px でも横溢れしないよう `root.width < Theme.settings-wide-row-width || Theme.is-xlarge-or-more`（`ScrollView` の外幅基準でスクロールバー振動を防止）で 2×2 へ折り返し、画面全体を `ScrollView` で縦スクロール可能とした。
 
 - 2026-12-20 Phase 1-12（`autosave.rs` の 300ms デバウンスと 1 欄 1 単位 Undo 設計）:
   - 入力中の 300ms 自動保存では `service::update_card_text` で DB へ即座に永続化しつつ、返却された `Command` を `AutosaveController` 内の `session_command` へ `try_merge_text_edit` で集約し、欄のフォーカス喪失・別カード切替・画面切替・Undo/Redo・アプリ終了時の `finish_editing_session()` で実質差分がある場合のみ 1 単位として `History` へ積む設計とした（SPEC §6.4, §10.2）。

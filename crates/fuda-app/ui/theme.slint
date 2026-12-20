@@ -144,6 +144,7 @@ export global Theme {
         16px;
 
     out property <length> font-heading: root.font-base * 1.5;
+    out property <length> font-subheading: root.font-base * 1.25;
     out property <length> font-small: max(14px, root.font-base * 0.875);
     // BIZ UDPゴシックの natural line height は 1.0000em のため 1.6 で厳密に 1.6 倍
     out property <float> line-height: 1.6;
@@ -180,6 +181,7 @@ export global Theme {
     out property <length> sidebar-width: max(200px, root.font-base * 8.5);
     out property <length> detail-panel-width: 360px;
     out property <length> status-bar-min-height: 60px;
+    out property <length> settings-wide-row-width: 720px;
 
     // 動きの時間（SPEC §7.5: 「動きを減らす」オンは 0ms、オフでも 150ms 以下）
     out property <duration> motion-duration: root.reduce-motion ? 0ms : 150ms;

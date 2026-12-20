@@ -51,7 +51,7 @@ fn main() -> anyhow::Result<()> {
         Rc::clone(&history),
         Rc::clone(&clock),
     );
-    bridge::bind_appearance_callbacks(&app);
+    bridge::bind_appearance_callbacks(&app, Rc::clone(&conn));
     bridge::bind_navigation_callbacks(&app, Rc::clone(&conn), Rc::clone(&autosave));
     bridge::bind_layout_callbacks(&app, Rc::clone(&conn), Rc::clone(&autosave));
     bridge::bind_history_callbacks(

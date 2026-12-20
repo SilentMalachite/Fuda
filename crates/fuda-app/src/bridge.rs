@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use fuda_core::repo::cards;
+use fuda_core::repo::{cards, settings};
 use fuda_core::{
     AppSettings, CardColor, Command, Connection, FontSize, Place, ResumeView,
     ThemeKind as CoreThemeKind,
@@ -185,24 +185,37 @@ pub fn apply_current_view(app: &AppWindow, view: ViewKind) {
     }
 }
 
-/// 見た目変更コールバックを `global Theme` へ接続する（設定の DB 永続化は Phase 1-13 で追加）
-pub fn bind_appearance_callbacks(app: &AppWindow) {
+/// 見た目変更コールバックを `global Theme` と DB（`settings`）へ接続する（SPEC §5.12, §6.4）
+///
+/// 変更すると即座に画面全体へ反映し DB へ永続化する。設定変更は元に戻す履歴へ積まない。
+pub fn bind_appearance_callbacks(app: &AppWindow, conn: Rc<RefCell<Connection>>) {
     let bridge = app.global::<Bridge>();
 
     {
         let weak = app.as_weak();
+        let conn = Rc::clone(&conn);
         bridge.on_set_theme(move |kind| {
             if let Some(window) = weak.upgrade() {
                 window.global::<Theme>().set_kind(kind);
+                let save_result = settings::set_theme(&conn.borrow(), from_ui_theme_kind(kind));
+                if let Err(err) = save_result {
+                    report_save_error(&window, "配色の保存", &err.into());
+                }
             }
         });
     }
 
     {
         let weak = app.as_weak();
+        let conn = Rc::clone(&conn);
         bridge.on_set_font_size(move |size| {
             if let Some(window) = weak.upgrade() {
                 window.global::<Theme>().set_font_size_kind(size);
+                let save_result =
+                    settings::set_font_size(&conn.borrow(), from_ui_font_size_kind(size));
+                if let Err(err) = save_result {
+                    report_save_error(&window, "文字の大きさの保存", &err.into());
+                }
             }
         });
     }
@@ -212,6 +225,10 @@ pub fn bind_appearance_callbacks(app: &AppWindow) {
         bridge.on_set_reduce_motion(move |reduce| {
             if let Some(window) = weak.upgrade() {
                 window.global::<Theme>().set_reduce_motion(reduce);
+                let save_result = settings::set_reduce_motion(&conn.borrow(), reduce);
+                if let Err(err) = save_result {
+                    report_save_error(&window, "動きを減らす設定の保存", &err.into());
+                }
             }
         });
     }
